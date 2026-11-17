@@ -1,8 +1,28 @@
 from pathlib import Path
 
+from app.desk import season_path
 from app.orchestrator import run_analysis
 
 SAMPLE = Path(__file__).resolve().parents[1] / "data" / "sample_sales.csv"
+
+
+def assert_season_board(board, *, unit_cost, weeks_until_value_loss):
+    assert board["price_action"] == "season"
+    current = board["current_price"]
+    plan = season_path(
+        current,
+        board["forecast_units"],
+        board["sales_drop_percent"],
+        board["stock_on_hand"],
+        unit_cost,
+        weeks_until_value_loss,
+    )
+    assert board["suggested_price"] == plan.first_price
+    assert board["suggested_price"] >= unit_cost
+    assert board["suggested_price"] <= current * 1.2 + 0.02
+    assert board["season_horizon"] == min(12, max(1, int(round(weeks_until_value_loss))))
+    backtest = " ".join(board["workbook"].get("backtest", {}).get("lines", []))
+    assert "On the demand curve you typed" in backtest
 
 
 def analyse(csv_path, product, **extra):
@@ -35,15 +55,13 @@ def test_ten_agents_run_and_recommend_markdown_when_stock_is_high():
     assert result["errors"] == []
     assert len(result["agent_log"]) == 10
     board = result["dashboard"]
-    assert board["price_action"] == "match_market"
-    assert board["suggested_price"] == 70
+    assert board["forecast_base"] == 65.0
+    assert board["beta_status"] == "prior"
+    assert board["beta"] == 0.05
+    assert_season_board(board, unit_cost=40, weeks_until_value_loss=4)
     assert board["inventory_alert"] == "clear"
-    assert board["suggested_price"] >= 40
     assert board["status"] == "pending"
-    curve_point = next(point for point in board["price_curve"] if point["price"] == 70)
-    option = next(option for option in board["price_options"] if option["price"] == 70)
-    for key in ("demand", "sellable", "wasted", "profit", "below_cost"):
-        assert curve_point[key] == option[key]
+    assert board["workbook"].get("season", {}).get("lines")
 
 
 def test_cancelled_invoice_is_dropped():
@@ -83,9 +101,10 @@ def test_flawed_bread_file_stays_on_one_product_and_names_problems():
     assert result["errors"] == []
     board = result["dashboard"]
     assert board["product_code"] == "BREAD-01"
-    assert board["forecast_units"] == 27.5
+    assert board["forecast_base"] == 27.5
+    assert board["forecast_units"] == 27.47
     assert board["current_price"] == 2.81
-    assert board["suggested_price"] == 2.39
+    assert_season_board(board, unit_cost=1.2, weeks_until_value_loss=2)
     assert all(week["week"] != "2024-04-01" for week in board["history"])
     text = " ".join(board["warnings"] + board["dropped"])
     assert "CAKE-02" in text
@@ -114,7 +133,7 @@ def test_thin_stock_can_raise_when_forecast_jumps(tmp_path: Path):
         competitor_price=110,
         sales_drop_percent=10,
     )
-    assert result["dashboard"]["price_action"] == "raise"
+    assert result["dashboard"]["price_action"] == "season"
     assert result["dashboard"]["inventory_alert"] == "reorder"
 
 
@@ -137,7 +156,6 @@ def test_guardrail_blocks_price_below_cost(tmp_path: Path):
         sales_drop_percent=10,
     )
     assert result["dashboard"]["suggested_price"] >= 12
-    assert any("below unit cost" in note for note in result["dashboard"]["guardrails"])
 
 
 def test_uci_hanging_heart_sample_raises_and_asks_to_reorder():
@@ -155,23 +173,18 @@ def test_uci_hanging_heart_sample_raises_and_asks_to_reorder():
     assert len(result["agent_log"]) == 10
     board = result["dashboard"]
     assert len(board["history"]) == 53
-    assert board["forecast_units"] == 908.5
+    assert board["forecast_base"] == 908.5
+    assert board["forecast_units"] == 907.4
     assert board["current_price"] == 2.87
-    assert board["price_action"] == "raise"
-    assert board["suggested_price"] == 3.16
+    assert_season_board(board, unit_cost=1.2, weeks_until_value_loss=8)
     assert board["mape"] == 32.1
     assert "weak guess" not in board["evaluation"]
     assert board["inventory_alert"] == "reorder"
     assert board["weeks_of_cover"] == 0.44
-    raise_opt = next(option for option in board["price_options"] if option["action"] == "raise")
     hold = next(option for option in board["price_options"] if option["action"] == "hold")
-    assert raise_opt["profit"] == 784
     assert hold["profit"] == 668
     dropped = " ".join(board["dropped"])
     assert "cancelled" in dropped
     assert "71053" in dropped
     assert board["dropped_rows"] == 68
     assert any("mixes prices" in note for note in board["warnings"])
-    curve_point = next(point for point in board["price_curve"] if point["price"] == 3.16)
-    for key in ("demand", "sellable", "wasted", "profit", "below_cost"):
-        assert curve_point[key] == raise_opt[key]

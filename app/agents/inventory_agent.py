@@ -13,7 +13,7 @@ from app.context import RunContext
 class InventoryAgent(Agent):
     name = "inventory"
     arena = "inventory"
-    owner = "Inventory Agent"
+    owner = "Alex"
 
     def run(self, ctx: RunContext) -> RunContext:
         if ctx.failed:

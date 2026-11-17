@@ -1,0 +1,5 @@
+Kaggle — Women Clothing Ecommerce Sales Data
+https://www.kaggle.com/datasets/shilongzhuang/-women-clothing-ecommerce-sales-data
+Real shop sales (June–September 2022). Converted to date,product,price,quantity,invoice.
+Default demo SKU: 799 (most rows). Re-download: .venv/bin/python -m app.kaggle_sample
+Do not invent rows. Do not commit ~/.kaggle/kaggle.json.

@@ -1,13 +1,14 @@
 """Arena: pricing rules. Owner: Sunny.
 
-Recommends hold, mark down, or raise from the forecast and weeks of cover.
-This is a recommendation, not a live price change.
+Recommends the first week of a season markdown path.
+Still scores hold, markdown, raise, and market for the table.
 """
 
 from __future__ import annotations
 
 from app.agents.base import Agent
 from app.context import RunContext
+from app.desk import rule_replay, season_path
 from app.pricing_math import score_price
 
 
@@ -23,8 +24,6 @@ class PricingAgent(Agent):
         current = ctx.current_price or 0
         drop = ctx.sales_drop_percent if ctx.sales_drop_percent is not None else 0
         horizon = ctx.weeks_until_value_loss or 0
-        # Four fixed choices, not a fitted price. 15% down, 10% up, or the typed market price.
-        # score_price is shared with the slider so a table row and a curve point can match.
         candidates = [
             ("hold", current),
             ("mark_down", round(current * 0.85, 2)),
@@ -38,12 +37,8 @@ class PricingAgent(Agent):
             if current <= 0:
                 continue
             move = (price - current) / current
-            # A market price far from history is pulled back to a 20% step before scoring.
-            # The slider's curve does not use this cap. Only these four choices do.
             if abs(move) > 0.20:
                 price = round(current * (1 + 0.20 * (1 if move > 0 else -1)), 2)
-            # drop is "sales fall this many percent if price rises 10%".
-            # drop 0 means demand never moves, so the higher price always wins.
             scored = score_price(
                 price,
                 current,
@@ -58,28 +53,41 @@ class PricingAgent(Agent):
             scored["action"] = action
             options.append(scored)
         ctx.price_options = options
-        # Cost more than 1.5 times the history price means the file and the form are different products.
+
         if current > 0 and ctx.unit_cost > current * 1.5:
             ctx.errors.append(
                 f"Unit cost {ctx.unit_cost:g} is far above the price in the sales history ({current:g}). "
                 "Those are not the same product. Untick the sample, or paste a history whose prices match this cost."
             )
             return ctx
-        # Prefer a price at or above cost. If every choice is under cost, keep them and let the guardrail move the winner.
-        legal = [option for option in options if not option["below_cost"]] or options
-        best = max(legal, key=lambda option: option["profit"])
-        ctx.price_action = best["action"]
-        ctx.suggested_price = best["price"]
-        capped = ""
-        if ctx.competitor_price and abs(ctx.competitor_price - current) / current > 0.20:
-            capped = (
-                f" The market price {ctx.competitor_price:g} is more than 20% away from {current:g}, "
-                f"so a match is limited to {best['price'] if best['action'] == 'match_market' else round(current * (1.2 if ctx.competitor_price > current else 0.8), 2)}."
-            )
+
+        plan = season_path(
+            current,
+            forecast,
+            drop,
+            ctx.stock_on_hand,
+            ctx.unit_cost,
+            horizon,
+        )
+        ctx.price_action = "season"
+        ctx.suggested_price = plan.first_price
+        ctx.season_weeks = plan.weeks
+        ctx.season_path_profit = plan.path_profit
+        ctx.season_hold_profit = plan.hold_profit
+        ctx.season_horizon = plan.horizon
+        ctx.backtest = rule_replay(
+            ctx.weekly,
+            ctx.stock_on_hand,
+            ctx.unit_cost,
+            drop,
+            horizon,
+        )
+        delta = round(plan.path_profit - plan.hold_profit, 2)
+        sign = "above" if delta >= 0 else "below"
         ctx.pricing_reason = (
-            f"Compared hold, a 15% markdown, a 10% rise, and the market price {ctx.competitor_price:g}. "
-            f"The highest profit is {best['profit']} at {best['price']}."
-            f"{capped}"
+            f"Season path over {plan.horizon} weeks starts at {plan.first_price:g}. "
+            f"Path profit {plan.path_profit:g} is {sign} holding {current:g} "
+            f"every week ({plan.hold_profit:g}) by {abs(delta):g} on the same demand rule."
         )
         self.note(ctx, ctx.price_action)
         return ctx

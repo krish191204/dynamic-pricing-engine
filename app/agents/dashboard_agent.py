@@ -9,7 +9,7 @@ from __future__ import annotations
 from app.agents.base import Agent
 from app.context import RunContext
 from app.pricing_math import price_curve
-from app.workbook import explain_run
+from app.workbook import explain_run, manager_insights
 
 
 class DashboardAgent(Agent):
@@ -57,7 +57,29 @@ class DashboardAgent(Agent):
                 for point in ctx.weekly
             ],
             "forecast_units": ctx.forecast_units,
+            "forecast_base": ctx.forecast_base,  # for three-flow panel + POST /curve
             "forecast_method": ctx.forecast_method,
+            # Apparel fields: index.html flows panel and workbook (not used as dollar prices)
+            "apparel_index": ctx.apparel_index,
+            "apparel_month": ctx.apparel_month,
+            "apparel_move": ctx.apparel_move,
+            "apparel_note": ctx.apparel_note,
+            "sentiment_score": ctx.sentiment_shrunk if ctx.sentiment_hits else ctx.sentiment_score,
+            "sentiment_raw": ctx.sentiment_score,
+            "sentiment_posts": ctx.sentiment_posts,
+            "sentiment_hits": ctx.sentiment_hits,
+            "sentiment_query": ctx.sentiment_query,
+            "demand_level": ctx.demand_level,
+            "beta": ctx.beta,
+            "beta_status": ctx.beta_status,
+            "season_horizon": ctx.season_horizon,
+            "season_weeks": list(ctx.season_weeks),
+            "season_path_profit": ctx.season_path_profit,
+            "season_hold_profit": ctx.season_hold_profit,
+            "units_from_shop": ctx.units_from_shop,
+            "units_from_cpi": ctx.units_from_cpi,
+            "units_from_posts": ctx.units_from_posts,
+            "sentiment_shrunk": ctx.sentiment_shrunk,
             "price_action": action,
             "current_price": ctx.current_price,
             "suggested_price": ctx.suggested_price,
@@ -84,6 +106,7 @@ class DashboardAgent(Agent):
             "intake_note": ctx.intake_note,
             # Plain-language sums plus the factor-desk report. Does not change the price.
             "workbook": explain_run(ctx),
+            "insights": manager_insights(ctx),
         }
         self.note(ctx, f"view ready, approval {status}")
         return ctx

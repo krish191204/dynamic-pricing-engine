@@ -21,17 +21,28 @@ from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from app.apparel import curve_for
 from app.orchestrator import run_analysis
 
 # FastAPI turns the functions below into HTTP addresses (routes).
 app = FastAPI(title="Dynamic pricing and inventory engine", version="0.1.0")
 
 ROOT = Path(__file__).resolve().parents[1]
-# Built-in sample: real UCI extract of StockCode 85123A (hanging-heart holder).
-SAMPLE = ROOT / "data" / "uci_85123A.csv"
+# Default built-in sample: real Kaggle women's clothing sales, SKU 799 (on disk).
+SAMPLE = ROOT / "data" / "kaggle_sku_799.csv"
+UCI_SAMPLE = ROOT / "data" / "uci_85123A.csv"
+JACKET_SAMPLE = ROOT / "data" / "sample_sales.csv"
+KAGGLE_SKU = ROOT / "data" / "apparel" / "kaggle_sku_799.csv"
 UPLOADS = ROOT / "data" / "uploads"
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 LOGIN_PAGE = Path(__file__).resolve().parent / "static" / "login.html"
+
+# sample_id → (csv, product_code, optional sentiment path)
+SAMPLES = {
+    "kaggle": (SAMPLE if SAMPLE.is_file() else KAGGLE_SKU, "799", None),
+    "uci": (UCI_SAMPLE, "85123A", None),
+    "jacket": (JACKET_SAMPLE, "JACKET-01", None),
+}
 
 # Course gate. Not a user database.
 LOGIN_USER = "SE123"
@@ -55,7 +66,30 @@ class RunRequest(BaseModel):
     csv_path: str | None = None
     report_text: str | None = None
     use_sample: bool = False
+    sample_id: str | None = None  # kaggle | uci | jacket
     manager_override: str | None = None  # API-only: hold, mark_down, or raise. The form does not send this.
+
+
+class CurveRequest(BaseModel):
+    """POST /curve — browser posts slider / paste.
+
+    The page already has forecast_base and industry_move from the last POST /runs.
+  It sends a new sentiment (−1…1); we return a fresh price_curve without re-running agents.
+    """
+
+    forecast_base: float = Field(gt=0)
+    current_price: float = Field(gt=0)
+    sales_drop_percent: float = Field(ge=0)
+    stock_on_hand: float = Field(ge=0)
+    unit_cost: float = Field(ge=0)
+    weeks_until_value_loss: float = Field(gt=0)
+    industry_move: float = 0.0
+    sentiment: float = Field(default=0.0, ge=-1, le=1)
+    sentiment_hits: int = Field(default=0, ge=0)
+    beta: float = Field(default=0.05, ge=-0.20, le=0.20)
+    beta_status: str = Field(default="prior")
+    suggested_price: float | None = Field(default=None, gt=0)
+    competitor_price: float | None = Field(default=None, gt=0)
 
 
 def _signed_in(request: Request) -> bool:
@@ -132,24 +166,30 @@ def create_run(body: RunRequest, request: Request) -> dict:
     if not _signed_in(request):
         return _need_sign_in()
     pasted = (body.report_text or "").strip()
-    # A paste or an upload wins over the sample checkbox. The sample file is
-    # the UCI hanging-heart holder, and its prices must not be used for another product's cost.
-    if pasted or (body.csv_path and not body.use_sample):
+    sample_id = (body.sample_id or "").strip().lower() or None
+    if body.use_sample and not sample_id:
+        sample_id = "kaggle"
+    # A paste or an upload wins over a built-in sample.
+    if pasted or (body.csv_path and not body.use_sample and not sample_id):
+        sample_id = None
         body.use_sample = False
-    if body.use_sample:
-        # The sample rows are 85123A. The typed name is put back on the dashboard after the run.
-        csv_path = str(SAMPLE)
-        product_code = "85123A"
+    sentiment_path = None
+    if sample_id and sample_id in SAMPLES:
+        csv_file, product_code, sentiment_file = SAMPLES[sample_id]
+        csv_path = str(csv_file)
+        sentiment_path = str(sentiment_file) if sentiment_file else None
+        display_code = body.product_code or product_code
     elif body.report_text and body.report_text.strip():
         UPLOADS.mkdir(parents=True, exist_ok=True)
-        # One shared file. Two people pasting at once overwrite each other.
         pasted_file = UPLOADS / "pasted-report.txt"
         pasted_file.write_text(body.report_text, encoding="utf-8")
         csv_path = str(pasted_file)
         product_code = body.product_code
+        display_code = product_code
     else:
         csv_path = body.csv_path or ""
         product_code = body.product_code
+        display_code = product_code
     result = run_analysis(
         csv_path=csv_path,
         product_code=product_code,
@@ -160,7 +200,35 @@ def create_run(body: RunRequest, request: Request) -> dict:
         competitor_price=body.competitor_price,
         sales_drop_percent=body.sales_drop_percent,
         stated_price=body.stated_price,
+        sentiment_path=sentiment_path,
     )
-    if body.use_sample and result.get("dashboard"):
-        result["dashboard"]["product_code"] = body.product_code
+    if sample_id and result.get("dashboard"):
+        result["dashboard"]["product_code"] = display_code
+        result["dashboard"]["sample_id"] = sample_id
     return result
+
+
+@app.post("/curve")
+def rescore_curve(body: CurveRequest, request: Request) -> dict:
+    """Same cookie as /runs. Lets the UI reshape the chart when post mood changes."""
+    if not _signed_in(request):
+        return _need_sign_in()
+    anchors = [body.current_price]
+    if body.suggested_price:
+        anchors.append(body.suggested_price)
+    if body.competitor_price:
+        anchors.append(body.competitor_price)
+    return curve_for(
+        body.forecast_base,
+        body.current_price,
+        body.sales_drop_percent,
+        body.stock_on_hand,
+        body.unit_cost,
+        body.weeks_until_value_loss,
+        body.industry_move,
+        body.sentiment,
+        anchors=anchors,
+        sentiment_hits=body.sentiment_hits,
+        beta=body.beta,
+        beta_status=body.beta_status,
+    )

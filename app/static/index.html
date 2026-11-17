@@ -2,6 +2,12 @@
   The only page. No build step. The server re-reads this file on each GET /.
   Steps 1–3 are the form. Continue on step 3 POSTs /runs. Steps 4–9 draw
   dashboard JSON. Step 9 is statistics from those weeks. It does not change the price.
+
+  Apparel UI (after a run, steps 5–6 only — step 1 never changes):
+  - flowsHtml()     three cards: sales file | CPI | posts → level → units/week
+  - rescoreCurve()  POST /curve when posts slider/paste moves (debounced 200ms)
+  - bindPosts()     must not bubble input to form listener that clears `board`
+  - #try-price      walks price_curve client-side (no fetch)
 -->
 <!DOCTYPE html>
 <html lang="en">
@@ -105,6 +111,58 @@
     }
     .step[hidden] { display: none; }
     .kicker { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
+    .desk-callout {
+      margin: 0 0 18px;
+      padding: 14px 16px;
+      background: var(--notice);
+      border: 1px solid var(--notice-line);
+      border-radius: var(--radius-control);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    .desk-callout .path-table {
+      width: 100%;
+      margin: 10px 0 0;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .desk-callout .path-table th,
+    .desk-callout .path-table td {
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--rule);
+      text-align: left;
+    }
+    .desk-callout .path-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .insights {
+      margin: 0 0 18px;
+      padding: 14px 16px;
+      background: #eef4fb;
+      border: 1px solid #c5d8ef;
+      border-radius: var(--radius-control);
+    }
+    .insights ol { margin: 8px 0 0; padding-left: 18px; }
+    .insights li { margin: 6px 0; max-width: 62ch; }
+    .working {
+      margin: 16px 0 0;
+      border-top: 1px solid var(--rule);
+      padding-top: 10px;
+    }
+    .working > summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      list-style: none;
+    }
+    .working > summary::-webkit-details-marker { display: none; }
+    .working > summary::before { content: "▸ "; }
+    .working[open] > summary::before { content: "▾ "; }
+    .sample-grid {
+      display: grid;
+      gap: 8px;
+      margin: 8px 0 0;
+    }
+    .sample-grid label.check { margin: 0; }
     h2 {
       margin: 0 0 8px;
       font-size: 32px;
@@ -225,6 +283,58 @@
       accent-color: var(--text);
     }
     #try-readout { margin: 4px 0 12px; max-width: 62ch; }
+    .flows {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin: 18px 0 14px;
+    }
+    .flow-card {
+      padding: 12px 12px 10px;
+      background: var(--raised);
+      border-radius: var(--radius-control);
+      border: 1px solid var(--rule);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .flow-card strong {
+      display: block;
+      margin: 6px 0 2px;
+      font-size: 22px;
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .flow-card .name { color: var(--text); font-size: 13px; font-weight: 500; }
+    .flow-merge {
+      grid-column: 1 / -1;
+      padding: 10px 12px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--chart);
+      background: color-mix(in srgb, var(--chart) 6%, var(--surface));
+      font-size: 14px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .flow-merge strong { font-size: 18px; color: var(--chart); }
+    .level-bar {
+      margin-top: 8px;
+      height: 6px;
+      border-radius: 99px;
+      background: var(--rule);
+      position: relative;
+    }
+    .level-bar span {
+      position: absolute;
+      top: -3px;
+      width: 10px;
+      height: 10px;
+      margin-left: -5px;
+      border-radius: 50%;
+      background: var(--chart);
+      border: 2px solid var(--surface);
+    }
+    .chart-caption { margin: 8px 0 0; font-size: 13px; color: var(--text); max-width: 62ch; }
     ul.problems { margin: 8px 0 0; padding-left: 18px; }
     ul.problems li { margin: 8px 0; }
     @media (max-width: 640px) {
@@ -232,6 +342,7 @@
       h2 { font-size: 26px; }
       .figure { font-size: 40px; }
       .week { grid-template-columns: 112px 1fr 48px 44px; }
+      .flows { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -252,17 +363,17 @@
       <section class="step" data-step="product">
         <p class="kicker">1 of 9 · The product</p>
         <h2>Which product is this?</h2>
-        <p class="ask">Name it, then give its sales. A file, a pasted table, or the real UCI sample.</p>
+        <p class="ask">Name it, then give its sales — your file, a paste, or an apparel scenario built to stress the desk.</p>
         <div class="fields">
-          <label>Product code<input name="product_code" placeholder="85123A" required autocomplete="off" /></label>
+          <label>Product code<input name="product_code" placeholder="799" required autocomplete="off" /></label>
           <label class="file">Sales report
             <input name="sales_file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
             <span class="file-name" id="file-name">Choose a CSV, TSV, or text file</span>
           </label>
           <label>Or paste the table<textarea name="report_text" placeholder="date, product, price, quantity"></textarea></label>
-          <label class="check"><input name="use_sample" type="checkbox" /> Use the UCI hanging-heart sample</label>
+          <label class="check"><input name="use_sample" type="checkbox" /> Use the Kaggle women’s clothing sample (SKU 799, on this machine)</label>
         </div>
-        <p class="hint">Ticking the example fills stock 400, cost 1.20, 8 weeks, a market price of 2.55, and a 15% sales fall. The file is a real extract of StockCode 85123A from the UCI Online Retail set. Title rows are skipped. The code has to match a code in the file.</p>
+        <p class="hint">Tick the box to use <code>data/kaggle_sku_799.csv</code> — real Kaggle shop sales (shilongzhuang). It fills stock 80, cost 120, 6 weeks, market 250, sales fall 15%. Leave the paste box empty. Leave “Price now if no price” empty too.</p>
       </section>
 
       <section class="step" data-step="stock" hidden>
@@ -298,14 +409,14 @@
       <section class="step" data-step="forecast" data-read="true" hidden>
         <p class="kicker">5 of 9 · Forecast</p>
         <h2>Next week</h2>
-        <p class="ask">The mean of the last four weeks, written out, and how far that average missed the latest week.</p>
+        <p class="ask">Your file sets the base. Apparel index and posts multiply it. Below is the merged forecast.</p>
         <div id="forecast-body"></div>
       </section>
 
       <section class="step" data-step="price" data-read="true" hidden>
         <p class="kicker">6 of 9 · Price</p>
-        <h2>What to charge</h2>
-        <p class="ask">The number is what to charge. Under it is the arithmetic. Move the slider to see what another price would do. Nothing in the shop changes.</p>
+        <h2>Season path</h2>
+        <p class="ask">The charge is week 1 of a markdown path over the season—not the best of hold, 15% off, or match market. Below: the path, a replay vs always holding shelf price, then those four single-week rules for comparison.</p>
         <div id="price-body"></div>
       </section>
 
@@ -319,14 +430,14 @@
       <section class="step" data-step="trust" data-read="true" hidden>
         <p class="kicker">8 of 9 · Trust</p>
         <h2>Can you trust the file?</h2>
-        <p class="ask">Rows that were dropped, the miss on the latest week, and a factor-desk score of this product’s weeks.</p>
+        <p class="ask">One check: how wrong was last week’s forecast. Dropped invoices and factor scores stay under Show working.</p>
         <div id="trust-body"></div>
       </section>
 
       <section class="step" data-step="stats" data-read="true" hidden>
         <p class="kicker">9 of 9 · Statistics</p>
-        <h2>What the weeks say</h2>
-        <p class="ask">Means, a slope with a standard error, and a sketch interval. None of this changes the suggested price.</p>
+        <h2>Optional detail</h2>
+        <p class="ask">Means and correlations for markers. They do not change the charge — leave Show working closed unless you need them.</p>
         <div id="stats-body"></div>
       </section>
 
@@ -345,7 +456,7 @@
     const next = document.querySelector("#next");
     const fileName = document.querySelector("#file-name");
     const runError = document.querySelector("#run-error");
-    const names = { hold: "Hold", mark_down: "Mark down", raise: "Raise", match_market: "Match market" };
+    const names = { hold: "Hold", mark_down: "Mark down", raise: "Raise", match_market: "Match market", season: "Season path" };
     const labels = ["Product", "Stock", "Market", "Sales", "Forecast", "Price", "Cover", "Trust", "Stats"];
     let index = 0;
     let board = null;
@@ -370,17 +481,24 @@
 
     form.use_sample.addEventListener("change", () => {
       if (!form.use_sample.checked) return;
-      form.product_code.value = "85123A";
-      form.stock_on_hand.value = "400";
-      form.unit_cost.value = "1.2";
-      form.weeks_until_value_loss.value = "8";
-      form.competitor_price.value = "2.55";
+      form.product_code.value = "799";
+      form.stock_on_hand.value = "80";
+      form.unit_cost.value = "120";
+      form.weeks_until_value_loss.value = "6";
+      form.competitor_price.value = "250";
       form.sales_drop_percent.value = "15";
       form.stated_price.value = "";
+      form.report_text.value = "";
     });
 
+    // Debounce POST /curve while dragging the posts slider.
+    let curveTimer = null;
+    let postHits = 0;
+
     form.addEventListener("input", (event) => {
-      if (event.target && event.target.id === "try-price") return;
+      // Sliders/paste on the price step must not wipe the finished run.
+      const id = event.target && event.target.id;
+      if (id === "try-price" || id === "post-score" || id === "post-paste") return;
       if (!board) return;
       board = null;
       runError.hidden = true;
@@ -502,7 +620,7 @@
         <line x1="${padL}" y1="${yOf(0).toFixed(1)}" x2="${width - padR}" y2="${yOf(0).toFixed(1)}" stroke="#e6e6e6"></line>
         <polyline points="${line}" fill="none" stroke="#0a0a0a" stroke-width="2"></polyline>
         <line x1="${suggestedX.toFixed(1)}" y1="${plotTop}" x2="${suggestedX.toFixed(1)}" y2="${wasteBottom}" stroke="#1d5fbf" stroke-dasharray="3 3"></line>
-        <text x="${(labelOnLeft ? suggestedX - 6 : suggestedX + 6).toFixed(1)}" y="${plotTop + 14}" fill="#1d5fbf" font-size="12" font-family="Geist, system-ui, sans-serif" text-anchor="${labelOnLeft ? "end" : "start"}">Suggested</text>
+        <text x="${(labelOnLeft ? suggestedX - 6 : suggestedX + 6).toFixed(1)}" y="${plotTop + 14}" fill="#1d5fbf" font-size="12" font-family="Geist, system-ui, sans-serif" text-anchor="${labelOnLeft ? "end" : "start"}">${board && board.price_action === "season" ? "Week 1" : "Suggested"}</text>
         <circle cx="${xOf(active.price).toFixed(1)}" cy="${yOf(active.profit).toFixed(1)}" r="5" fill="#0a0a0a" stroke="#ffffff" stroke-width="2"></circle>
         <text x="${padL}" y="178" fill="#6b6b6b" font-size="12" font-family="Geist, system-ui, sans-serif">Units left</text>
         ${bars}
@@ -527,6 +645,7 @@
         if (readout) readout.textContent = trying;
         input.setAttribute("aria-valuetext", trying);
         chartHost.innerHTML = responseChart(curve, suggested.price, point.price, decision);
+        setChartCaption(board.forecast_units, point);
       };
       input.addEventListener("input", (event) => {
         event.stopPropagation();
@@ -539,6 +658,233 @@
       if (!block || !block.lines || !block.lines.length) return "";
       const items = block.lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("");
       return `<div class="work"><p class="kicker">${escapeHtml(block.title || "How this was counted")}</p><ol>${items}</ol></div>`;
+    }
+
+    // --- Apparel: three-flow panel + live rescore (see app/apparel.py) ---
+
+    function levelBarPosition(level) {
+      const clamped = Math.max(0.8, Math.min(1.2, Number(level) || 1));
+      return ((clamped - 0.8) / 0.4) * 100;
+    }
+
+    function flowsHtml(previewScore) {
+      if (!board || board.forecast_base == null) return "";
+      const base = board.forecast_base;
+      const units = board.forecast_units;
+      const level = board.demand_level;
+      const score = previewScore != null ? previewScore : Number(board.sentiment_score) || 0;
+      const indexNum = board.apparel_index != null ? num(board.apparel_index) : "—";
+      const indexSub = board.apparel_index != null
+        ? `${escapeHtml(board.apparel_month || "")} · ${(Number(board.apparel_move) * 100).toFixed(2)}% vs 3 mo`
+        : escapeHtml(board.apparel_note || "Not applied");
+      const pos = levelBarPosition(level);
+      return `<div class="flows" id="flows-panel" aria-label="Three demand inputs">
+        <div class="flow-card"><span class="name">1 · Your sales file</span><strong id="flows-base">${num(base)}</strong>Four-week mean</div>
+        <div class="flow-card"><span class="name">2 · US apparel index</span><strong>${indexNum}</strong>${indexSub}</div>
+        <div class="flow-card"><span class="name">3 · Post mood</span><strong id="flows-score">${score >= 0 ? "+" : ""}${score.toFixed(1)}</strong>${board.sentiment_posts ? `${board.sentiment_posts} cached` : "Move slider below"}</div>
+        <div class="flow-merge" id="flows-merge">Level <strong id="flows-level">${Number(level).toFixed(4)}</strong> → <strong id="flows-units">${num(units)}</strong> units/week drives this chart
+          <div class="level-bar" title="Demand level 0.8–1.2"><span style="left:${pos.toFixed(1)}%"></span></div>
+        </div>
+      </div>`;
+    }
+
+    // Instant UI while waiting for /curve (same constants as demand_level in Python).
+    function patchFlowsScore(score) {
+      const scoreEl = document.querySelector("#flows-score");
+      const levelEl = document.querySelector("#flows-level");
+      const unitsEl = document.querySelector("#flows-units");
+      if (scoreEl) scoreEl.textContent = `${score >= 0 ? "+" : ""}${Number(score).toFixed(1)}`;
+      if (!board || board.forecast_base == null) return;
+      const level = (1 - 0.3 * Number(board.apparel_move || 0)) * (1 + 0.05 * score);
+      const clamped = Math.max(0.8, Math.min(1.2, level));
+      const units = Math.round(board.forecast_base * clamped * 100) / 100;
+      if (levelEl) levelEl.textContent = clamped.toFixed(4);
+      if (unitsEl) unitsEl.textContent = num(units);
+      const knob = document.querySelector(".level-bar span");
+      if (knob) knob.style.left = `${levelBarPosition(clamped).toFixed(1)}%`;
+    }
+
+    function setChartCaption(forecastUnits, point) {
+      const el = document.querySelector("#chart-caption");
+      if (!el) return;
+      const atPrice = point
+        ? ` At ${money(point.price)}, demand is about ${unitsPhrase(point.demand)} and profit is ${moneyClause(point)}.`
+        : "";
+      el.textContent = `This curve uses ${num(forecastUnits)} units/week after all three flows.${atPrice}`;
+    }
+
+    function apparelIndexLine() {
+      const month = board.apparel_month;
+      const index = board.apparel_index;
+      const move = Number(board.apparel_move);
+      if (!month || index == null) return escapeHtml(board.apparel_note || "The apparel price index was not applied.");
+      const pct = (move * 100).toFixed(2);
+      return `${escapeHtml(month)} index ${num(index)} (${pct}% in three months). This is the US apparel price level, not a price for this garment.`;
+    }
+
+    function forecastLevelLine() {
+      const base = board.forecast_base;
+      const units = board.forecast_units;
+      const level = board.demand_level;
+      if (base == null || units == null) return "";
+      if (level == null || Math.abs(Number(level) - 1) < 0.0001) return `Shop's last four weeks: ${num(base)} units.`;
+      return `Shop's last four weeks: ${num(base)}. After apparel index and posts: ${num(units)} (level ${Number(level).toFixed(4)}).`;
+    }
+
+    function insightsHtml() {
+      const lines = board.insights || (board.workbook && board.workbook.insights) || [];
+      if (!lines.length) return "";
+      return `<div class="insights" id="manager-insights">
+        <strong>What matters</strong>
+        <ol>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ol>
+      </div>`;
+    }
+
+    function workingHtml(inner) {
+      if (!inner || !String(inner).trim()) return "";
+      return `<details class="working"><summary>Show working</summary>${inner}</details>`;
+    }
+
+    function forecastBridgeHtml() {
+      const base = board.forecast_base;
+      const units = board.forecast_units;
+      if (base == null || units == null) return "";
+      const shop = board.units_from_shop;
+      const cpi = board.units_from_cpi;
+      const posts = board.units_from_posts;
+      const beta = board.beta != null ? Number(board.beta) : 0.05;
+      const status = board.beta_status || "prior";
+      const hits = Number(board.sentiment_hits) || 0;
+      const raw = board.sentiment_raw != null ? Number(board.sentiment_raw) : Number(board.sentiment_score) || 0;
+      const shrunk = Number(board.sentiment_score) || 0;
+      let bridge = "";
+      if (shop != null && cpi != null && posts != null) {
+        bridge = `Bridge: shop ${num(shop)} → + CPI ${cpi >= 0 ? "+" : ""}${num(cpi)} → + posts ${posts >= 0 ? "+" : ""}${num(posts)} = <strong>${num(units)}</strong> units for pricing.`;
+      } else {
+        bridge = escapeHtml(forecastLevelLine());
+      }
+      const postBit = hits
+        ? `Posts: raw ${raw >= 0 ? "+" : ""}${raw.toFixed(2)}, ${hits} hits → shrunk ${shrunk >= 0 ? "+" : ""}${shrunk.toFixed(3)}. `
+        : "Posts: no scored hits in the cache yet (slider assumes 20 hits for what-if). ";
+      return `<div class="desk-callout" id="forecast-bridge">
+        <strong>News on top of the four-week mean.</strong> ${bridge}
+        <p style="margin:8px 0 0">${postBit}Tweet lift coefficient β = ${beta.toFixed(3)} (<strong>${escapeHtml(status)}</strong>).</p>
+      </div>`;
+    }
+
+    function seasonDeskCallout() {
+      if (!board || board.price_action !== "season") return "";
+      const horizon = board.season_horizon || board.weeks_until_value_loss;
+      const steps = board.season_weeks || [];
+      const pathProfit = board.season_path_profit;
+      const holdProfit = board.season_hold_profit;
+      const delta = pathProfit != null && holdProfit != null ? (pathProfit - holdProfit).toFixed(2) : null;
+      const rows = steps.map((step, i) => (
+        `<tr><td>Week ${i + 1}</td><td class="num">${money(step.price)}</td><td class="num">${num(step.sold)}</td><td class="num">${num(step.stock_after)}</td></tr>`
+      )).join("");
+      const table = rows
+        ? `<table class="path-table" aria-label="Season markdown path">
+            <thead><tr><th></th><th class="num">Price</th><th class="num">Sell</th><th class="num">Stock after</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>`
+        : "";
+      const profitLine = delta != null
+        ? `Path profit ${money(pathProfit)} vs holding shelf price every week ${money(holdProfit)} (Δ ${delta >= 0 ? "+" : ""}${money(Number(delta))}).`
+        : "";
+      const backtest = (board.workbook || {}).backtest || {};
+      const replay = backtest.lines && backtest.lines.find((line) => line.startsWith("On the demand curve"));
+      return `<div class="desk-callout" id="season-charge">
+        <strong>Week 1 of the season path</strong> (horizon ${num(horizon)} weeks). This is the charge—not the winner of hold / 15% off / match market.
+        ${table}
+        ${profitLine ? `<p style="margin:10px 0 0">${escapeHtml(profitLine)}</p>` : ""}
+        ${replay ? `<p class="quiet" style="margin:8px 0 0">${escapeHtml(replay)}</p>` : ""}
+      </div>`;
+    }
+
+    // Server recomputes forecast_units and price_curve; suggested_price headline unchanged.
+    async function rescoreCurve(sentiment, hits) {
+      if (!board || board.forecast_base == null) return;
+      const priceInput = document.querySelector("#try-price");
+      const keepIndex = priceInput ? Number(priceInput.value) : null;
+      const useHits = hits != null ? hits : (postHits || board.sentiment_hits || 20);
+      const payload = {
+        forecast_base: board.forecast_base,
+        current_price: board.current_price,
+        sales_drop_percent: board.sales_drop_percent,
+        stock_on_hand: board.stock_on_hand,
+        unit_cost: board.unit_cost,
+        weeks_until_value_loss: board.weeks_until_value_loss,
+        industry_move: board.apparel_move || 0,
+        sentiment,
+        sentiment_hits: useHits,
+        beta: board.beta != null ? board.beta : 0.05,
+        beta_status: board.beta_status || "prior",
+        suggested_price: board.suggested_price,
+        competitor_price: board.competitor_price,
+      };
+      const response = await fetch("/curve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (data.errors) return;
+      board.forecast_units = data.forecast_units;
+      board.demand_level = data.demand_level;
+      board.sentiment_score = data.sentiment_score;
+      board.sentiment_hits = data.sentiment_hits ?? useHits;
+      board.price_curve = data.price_curve;
+      fillPrice();
+      if (keepIndex != null) {
+        const slider = document.querySelector("#try-price");
+        if (slider) {
+          const max = (board.price_curve || []).length - 1;
+          slider.value = String(Math.max(0, Math.min(keepIndex, max)));
+          slider.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+    }
+
+    function bindPosts() {
+      const scoreInput = document.querySelector("#post-score");
+      const pasteInput = document.querySelector("#post-paste");
+      const bump = (value, hits) => {
+        clearTimeout(curveTimer);
+        curveTimer = setTimeout(() => rescoreCurve(value, hits), 200);
+      };
+      if (scoreInput) {
+        scoreInput.addEventListener("input", (event) => {
+          event.stopPropagation();
+          const value = Number(scoreInput.value);
+          const now = document.querySelector("#post-now");
+          if (now) now.textContent = value.toFixed(1);
+          patchFlowsScore(value);
+          bump(value);
+        });
+      }
+      if (pasteInput) {
+        pasteInput.addEventListener("input", (event) => {
+          event.stopPropagation();
+          const text = pasteInput.value.trim();
+          if (!text) {
+            const reset = board.sentiment_score != null ? Number(board.sentiment_score) : 0;
+            if (scoreInput) scoreInput.value = String(reset);
+            bump(reset);
+            return;
+          }
+          const words = text.toLowerCase().match(/[a-z]+/g) || [];
+          const pos = new Set(["love", "loved", "great", "good", "beautiful", "perfect", "buy", "best", "amazing"]);
+          const neg = new Set(["hate", "hated", "bad", "disappointing", "disappointed", "worst", "ugly", "awful", "return"]);
+          let hp = 0;
+          let hn = 0;
+          words.forEach((w) => { if (pos.has(w)) hp += 1; else if (neg.has(w)) hn += 1; });
+          const hits = hp + hn;
+          postHits = hits;
+          const score = hits ? Math.max(-1, Math.min(1, (hp - hn) / hits)) : 0;
+          if (scoreInput) scoreInput.value = String(score.toFixed(1));
+          bump(score, hits);
+        });
+      }
     }
 
     function fillPrice() {
@@ -564,28 +910,45 @@
         return `<tr class="${chosen ? "chosen" : ""}"><td>${escapeHtml(name)}${chosen ? ' <span class="tag">Chosen</span>' : ""}</td><td class="num">${money(option.price)}</td><td class="num">${num(option.demand)}</td><td class="num${loss}">${money(option.profit)}</td></tr>`;
       }).join("");
       const moved = (board.guardrails || []).filter((note) => !note.startsWith("Price stays above cost"));
+      const seasonKicker = board.price_action === "season"
+        ? 'Season path · week 1 charge <span class="tag">Chosen</span>'
+        : "Suggested price";
       document.querySelector("#price-body").innerHTML = `
+        ${insightsHtml()}
         ${weak ? `<p class="caution">${escapeHtml(board.evaluation || "This sketch is rough.")}</p>` : ""}
-        <p class="kicker">Suggested price</p>
+        ${seasonDeskCallout()}
+        <p class="kicker">${seasonKicker}</p>
         <p class="figure">${money(board.suggested_price)}</p>
         <p class="decision" id="decision">${escapeHtml(decision)}</p>
-        <p class="quiet">${escapeHtml(rule)}</p>
-        ${curve.length ? `<div id="response-chart"></div>
-          <p class="quiet">The line is profit. The bars are units left when the stock goes off. The dashed line is the suggested price, and it does not move.</p>
+        ${flowsHtml()}
+        ${curve.length ? `<p class="chart-caption" id="chart-caption"></p><div id="response-chart"></div>
+          <p class="quiet">Profit line · units left (bars). Dashed line = suggested price. <strong>Posts slider reshapes the whole curve;</strong> price slider walks it.</p>
           <label class="try" for="try-price">Try another price <span id="try-now"></span>
             <input id="try-price" type="range" min="0" max="${curve.length - 1}" step="1" value="${start}" aria-describedby="decision" />
           </label>
-          <p id="try-readout"></p>` : ""}
+          <p id="try-readout"></p>
+          <label class="try" for="post-score">Posts this week <span id="post-now">${num(board.sentiment_score)}</span>
+            <input id="post-score" type="range" min="-1" max="1" step="0.1" value="${Number(board.sentiment_score) || 0}" />
+          </label>
+          <label class="try" for="post-paste">Paste a few posts
+            <input id="post-paste" type="text" placeholder="Optional lines to score locally" />
+          </label>` : ""}
         ${moved.map((note) => `<p class="quiet">${escapeHtml(note)}</p>`).join("")}
-        <p class="kicker">Prices that were checked</p>
+        ${workingHtml(`
+        <p class="kicker">Single-week rules (reference—not the charge)</p>
         <table>
           <thead><tr><th>Choice</th><th class="num">Price</th><th class="num">Demand</th><th class="num">Profit</th></tr></thead>
           <tbody>${options}</tbody>
         </table>
         <p class="quiet">${escapeHtml(board.pricing_reason || "")}</p>
         ${workHtml(book.demand)}
-        ${workHtml(book.profit)}`;
-      if (curve.length && suggested) bindSlider(curve, suggested);
+        ${workHtml(book.profit)}
+        ${workHtml(book.season)}
+        ${workHtml(book.backtest)}`)}`;
+      if (curve.length && suggested) {
+        bindSlider(curve, suggested);
+        bindPosts();
+      }
     }
 
     function paint() {
@@ -801,18 +1164,21 @@
         ${weeksHtml(history)}
         <p class="quiet">${escapeHtml(board.intake_note || "")}</p>`;
       document.querySelector("#forecast-body").innerHTML = `
+        ${insightsHtml()}
+        ${flowsHtml()}
+        ${forecastBridgeHtml()}
         <p class="figure">${num(board.forecast_units)}</p>
+        <p class="quiet">${forecastLevelLine()}</p>
+        ${workingHtml(`${weak ? `<p class="caution">${escapeHtml(board.evaluation || "")}</p>` : `<p class="quiet">${escapeHtml(board.evaluation || "")}</p>`}
         <p>${escapeHtml(board.forecast_method || "")}.</p>
-        <p>${board.mape == null ? `Price now is ${num(board.current_price)}. There are not enough weeks for a miss.` : `Last-week miss is ${num(board.mape)}%.`}</p>
-        ${weak ? `<p class="caution">${escapeHtml(board.evaluation || "")}</p>` : `<p class="quiet">${escapeHtml(board.evaluation || "")}</p>`}
-        ${workHtml(book.forecast)}`;
+        ${workHtml(book.forecast)}`)}`;
       fillPrice();
       const alert = board.inventory_alert || "review";
       document.querySelector("#cover-body").innerHTML = `
+        ${insightsHtml()}
         <p class="figure">${num(board.weeks_of_cover)}</p>
-        <p>Weeks of cover. The stock call is ${escapeHtml(alert)}.</p>
-        <p>${escapeHtml(board.inventory_reason || "")}</p>
-        ${workHtml(book.cover)}`;
+        <p>Weeks of cover. The stock call is <strong>${escapeHtml(alert)}</strong>.</p>
+        ${workingHtml(`<p>${escapeHtml(board.inventory_reason || "")}</p>${workHtml(book.cover)}`)}`;
       const problems = [...(board.warnings || []), ...(board.dropped || [])];
       const list = problems.length
         ? `<ul class="problems">${problems.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
@@ -820,10 +1186,10 @@
       const guards = (board.guardrails || []).filter((note) => !note.startsWith("Price stays above cost"));
       document.querySelector("#trust-body").innerHTML = `
         ${weak ? `<p class="caution">${escapeHtml(board.evaluation || "")}</p>` : `<p>${escapeHtml(board.evaluation || "No hold-out miss on this file.")}</p>`}
-        ${list}
+        ${workingHtml(`${list}
         ${guards.length ? `<p class="quiet">${escapeHtml(guards.join(" "))}</p>` : ""}
         ${workHtml(book.holdout)}
-        ${workHtml(book.desk)}`;
+        ${workHtml(book.desk)}`)}`;
       fillStats();
     }
 
@@ -839,8 +1205,9 @@
       next.textContent = "Checking the rows";
       try {
         const pasted = (data.get("report_text") || "").trim();
+        const useSample = data.get("use_sample") === "on" && !pasted;
         let csvPath = null;
-        if (data.get("use_sample") !== "on" && !pasted) {
+        if (!useSample && !pasted) {
           const upload = new FormData();
           upload.append("file", data.get("sales_file"));
           const uploaded = await fetch("/uploads", { method: "POST", body: upload });
@@ -862,7 +1229,8 @@
             competitor_price: Number(data.get("competitor_price")),
             sales_drop_percent: Number(data.get("sales_drop_percent")),
             stated_price: data.get("stated_price") ? Number(data.get("stated_price")) : null,
-            use_sample: data.get("use_sample") === "on" && !pasted && !csvPath,
+            sample_id: useSample ? "kaggle" : null,
+            use_sample: useSample,
             csv_path: csvPath,
             report_text: pasted || null
           })
@@ -880,6 +1248,7 @@
           return;
         }
         board = body.dashboard;
+        postHits = Number(board.sentiment_hits) || 0;
         fillResults();
         show(3);
       } finally {

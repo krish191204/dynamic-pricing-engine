@@ -40,6 +40,8 @@ class RunContext:
     stock_on_hand: float
     unit_cost: float
     csv_path: str
+    # Optional override for apparel sentiment.csv (scenario fixtures).
+    sentiment_path: str | None = None
     # How long until unsold stock is worth nothing (spoilage, season, expiry).
     weeks_until_value_loss: float | None = None
     # A price observed in the market right now. The user supplies it.
@@ -59,15 +61,40 @@ class RunContext:
     dropped: list[dict[str, Any]] = field(default_factory=list)  # invoice + reason
     weekly: list[WeekPoint] = field(default_factory=list)  # Monday buckets, oldest first
 
-    forecast_units: float | None = None  # mean of the last four weekly quantities
+    # --- Forecast: shop base, then apparel multiplier (see app/apparel.py) ---
+    forecast_units: float | None = None  # base × demand_level; PricingAgent reads this
+    forecast_base: float | None = None  # pure four-week mean from ctx.weekly (C3)
     forecast_method: str = ""
+    # CPI side (flow 2). index is NOT a dollar price for this SKU.
+    apparel_move: float = 0.0
+    apparel_index: float | None = None
+    apparel_month: str = ""
+    apparel_note: str = ""  # shown when CPI file missing or history too short
+    # Posts side (flow 3). Slider on the page can override until next refresh.
+    sentiment_score: float = 0.0
+    sentiment_posts: int = 0
+    sentiment_hits: int = 0
+    sentiment_shrunk: float = 0.0
+    sentiment_query: str = ""
+    demand_level: float = 1.0
+    beta: float = 0.05
+    beta_status: str = "prior"
+    beta_rank_ic: float | None = None
+    units_from_shop: float | None = None
+    units_from_cpi: float | None = None
+    units_from_posts: float | None = None
     recent_average: float | None = None  # mean of the weeks before those four
 
     weeks_of_cover: float | None = None
     inventory_alert: str = ""
     inventory_reason: str = ""
 
-    price_action: str = ""  # hold | mark_down | raise
+    price_action: str = ""  # hold | mark_down | raise | season
+    season_weeks: list[dict[str, Any]] = field(default_factory=list)
+    season_path_profit: float | None = None
+    season_hold_profit: float | None = None
+    season_horizon: int = 0
+    backtest: dict[str, Any] = field(default_factory=dict)
     current_price: float | None = None
     suggested_price: float | None = None
     pricing_reason: str = ""

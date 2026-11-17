@@ -12,6 +12,7 @@ import math
 from typing import Any
 
 from app.factor_desk import factor_lines, score_sku_factors
+from app.pricing_math import score_price
 
 
 def elasticity_from_weeks(weekly) -> dict[str, Any]:
@@ -76,6 +77,65 @@ def elasticity_from_weeks(weekly) -> dict[str, Any]:
     }
 
 
+def manager_insights(ctx) -> list[str]:
+    """Decision-only lines for the manager strip. No audit arithmetic."""
+    lines: list[str] = []
+    current = ctx.current_price
+    suggested = ctx.suggested_price
+    if current and suggested is not None and current > 0:
+        move = (suggested - current) / current * 100
+        direction = "above" if suggested > current else "below" if suggested < current else "at"
+        if abs(move) < 0.05:
+            lines.append(f"Charge {suggested:g}: same as last week's shelf price.")
+        else:
+            lines.append(
+                f"Charge {suggested:g} this week ({abs(move):.0f}% {direction} last shelf {current:g})."
+            )
+    if ctx.season_path_profit is not None and ctx.season_hold_profit is not None:
+        delta = round(ctx.season_path_profit - ctx.season_hold_profit, 2)
+        horizon = ctx.season_horizon or int(round(ctx.weeks_until_value_loss or 1))
+        if delta >= 0:
+            lines.append(
+                f"Season path over {horizon} weeks beats holding shelf every week by {delta:g} on the typed demand rule."
+            )
+        else:
+            lines.append(
+                f"Season path over {horizon} weeks trails holding shelf by {abs(delta):g} on the typed demand rule."
+            )
+    status = getattr(ctx, "beta_status", "prior")
+    beta = getattr(ctx, "beta", 0.05)
+    if status == "prior":
+        lines.append(
+            f"Tweet lift is still the prior ({beta:g}): not enough scored history earned a custom coefficient."
+        )
+    elif status == "estimated":
+        lines.append(f"Tweet lift was earned from history (β = {beta:g}).")
+    elif status == "rejected":
+        lines.append("Hot posts lined up with weaker residuals, so tweets do not raise this forecast.")
+    if ctx.inventory_alert:
+        cover = ctx.weeks_of_cover
+        cover_bit = f" ({cover:g} weeks of cover)" if cover is not None else ""
+        lines.append(f"Stock call: {ctx.inventory_alert}{cover_bit}.")
+    backtest = ctx.backtest or {}
+    if backtest.get("usable"):
+        delta = backtest.get("delta")
+        steps = backtest.get("steps")
+        if delta is not None and steps:
+            lines.append(
+                f"Replay on your demand curve: path rule vs hold over {steps} weeks, difference {delta:+.2f}."
+            )
+        ic = backtest.get("rank_ic")
+        if ic is not None and ic > 0.05:
+            lines.append(
+                "Caution: shelf price lined up with busier next weeks — this history does not identify a cut."
+            )
+    if ctx.mape is not None and ctx.mape >= 50:
+        lines.append(f"Forecast check: last-week miss was {ctx.mape:g}% — treat the units figure as rough.")
+    elif ctx.mape is not None:
+        lines.append(f"Forecast check: last-week miss {ctx.mape:g}% (four-week mean vs actual).")
+    return lines
+
+
 def explain_run(ctx) -> dict[str, Any]:
     """Step list the page can print. Numbers match score_price and the agents.
 
@@ -84,6 +144,8 @@ def explain_run(ctx) -> dict[str, Any]:
     weekly = ctx.weekly or []
     last_four = [point.quantity for point in weekly[-4:]]
     forecast = ctx.forecast_units
+    forecast_base = ctx.forecast_base if ctx.forecast_base is not None else forecast
+    level = ctx.demand_level if ctx.demand_level else 1.0
     current = ctx.current_price
     drop = ctx.sales_drop_percent if ctx.sales_drop_percent is not None else 0
     suggested = ctx.suggested_price
@@ -91,13 +153,42 @@ def explain_run(ctx) -> dict[str, Any]:
     cost = ctx.unit_cost
     horizon = ctx.weeks_until_value_loss or 0
     chosen = next((row for row in ctx.price_options if row.get("action") == ctx.price_action), None)
+    if chosen is None and ctx.price_action == "season" and suggested is not None and current and forecast is not None:
+        chosen = score_price(
+            suggested,
+            current,
+            forecast,
+            drop,
+            stock,
+            cost,
+            horizon,
+        )
     from_weeks = elasticity_from_weeks(weekly)
 
     forecast_lines = []
     if last_four and forecast is not None:
         shown = " + ".join(f"{qty:g}" for qty in last_four)
         forecast_lines.append(f"Last four weekly totals: {shown}.")
-        forecast_lines.append(f"Next week = ({shown}) / {len(last_four)} = {forecast:g}.")
+        forecast_lines.append(f"Next week from the shop = ({shown}) / {len(last_four)} = {forecast_base:g}.")
+        shop = getattr(ctx, "units_from_shop", None)
+        cpi = getattr(ctx, "units_from_cpi", None)
+        posts = getattr(ctx, "units_from_posts", None)
+        if shop is not None and cpi is not None and posts is not None:
+            forecast_lines.append(
+                f"Bridge: shop {shop:g}, CPI {cpi:+.2f}, posts {posts:+.2f} → {forecast:g} units."
+            )
+            shrunk = getattr(ctx, "sentiment_shrunk", ctx.sentiment_score)
+            hits = getattr(ctx, "sentiment_hits", 0)
+            status = getattr(ctx, "beta_status", "prior")
+            beta = getattr(ctx, "beta", 0.05)
+            forecast_lines.append(
+                f"Post signal: raw {ctx.sentiment_score:g}, hits {hits}, shrunk {shrunk:g}. "
+                f"Beta {beta:g} ({status})."
+            )
+        elif forecast_base is not None and abs(level - 1.0) > 1e-4:
+            forecast_lines.append(
+                f"News level {level:.4f} × {forecast_base:g} = {forecast:g} units for pricing."
+            )
         forecast_lines.append("Empty weeks are skipped, not stored as zero.")
         forecast_lines.append(
             "A hired desk might try a smoother (ETS) or a slow-mover rule (Croston). "
@@ -178,13 +269,46 @@ def explain_run(ctx) -> dict[str, Any]:
             "The miss does not change the price. It tells you how wrong that average was last time."
         )
 
+    season_lines = []
+    if ctx.season_weeks:
+        for index, step in enumerate(ctx.season_weeks, start=1):
+            season_lines.append(
+                f"Week {index}: price {step['price']:g}, sell {step['sold']:g}, stock after {step['stock_after']:g}."
+            )
+        if ctx.season_path_profit is not None and ctx.season_hold_profit is not None:
+            delta = round(ctx.season_path_profit - ctx.season_hold_profit, 2)
+            season_lines.append(
+                f"Path profit {ctx.season_path_profit:g} vs hold every week {ctx.season_hold_profit:g} "
+                f"(difference {delta:+.2f})."
+            )
+
+    backtest_lines = []
+    backtest = ctx.backtest or {}
+    if not backtest.get("usable"):
+        backtest_lines.append(backtest.get("note") or "The replay needs at least five weeks of sales history.")
+    else:
+        backtest_lines.append(
+            f"On the demand curve you typed, {backtest['steps']} weeks were replayed."
+        )
+        backtest_lines.append(
+            f"Rule profit {backtest['rule_profit']:g}; hold profit {backtest['hold_profit']:g}; "
+            f"difference {backtest['delta']:+.2f}."
+        )
+        ic = backtest.get("rank_ic")
+        if ic is not None and ic > 0.05:
+            backtest_lines.append(
+                "Shelf price lined up with busier next weeks, so this history does not identify a cut."
+            )
+
     factors = score_sku_factors(weekly)
+    insights = manager_insights(ctx)
     return {
         "promise": (
             "This run stands in for a pricing person a small shop cannot hire. "
             "Every line below is the arithmetic that produced the number on the page. "
             "Nothing is written to a till."
         ),
+        "insights": insights,
         "from_your_weeks": from_weeks,
         "factors": factors,
         "forecast": {"title": "How next week was counted", "lines": [line for line in forecast_lines if line]},
@@ -196,4 +320,6 @@ def explain_run(ctx) -> dict[str, Any]:
             "title": "Factor desk on this product",
             "lines": factor_lines(factors),
         },
+        "season": {"title": "Season markdown path", "lines": season_lines},
+        "backtest": {"title": "Rule replay on typed demand", "lines": backtest_lines},
     }

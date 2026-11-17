@@ -22,6 +22,7 @@ def run_analysis(
     competitor_price: float | None = None,
     sales_drop_percent: float | None = None,
     stated_price: float | None = None,
+    sentiment_path: str | None = None,
 ) -> dict:
     """Return {dashboard, agent_log, errors} for one product and one file."""
     # One context object is passed down the line. Each agent fills its own fields.
@@ -30,6 +31,7 @@ def run_analysis(
         stock_on_hand=stock_on_hand,
         unit_cost=unit_cost,
         csv_path=csv_path,
+        sentiment_path=sentiment_path,
         manager_override=manager_override,
         weeks_until_value_loss=weeks_until_value_loss,
         competitor_price=competitor_price,

@@ -12,7 +12,7 @@ from app.context import RunContext
 class GuardrailAgent(Agent):
     name = "guardrail"
     arena = "guardrails"
-    owner = "Guardrail Agent"
+    owner = "Krish"
 
     def run(self, ctx: RunContext) -> RunContext:
         if ctx.failed:

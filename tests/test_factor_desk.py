@@ -36,8 +36,10 @@ def test_jacket_run_keeps_golden_price_and_adds_a_workbook():
         sales_drop_percent=15,
     )
     board = result["dashboard"]
-    assert board["price_action"] == "match_market"
-    assert board["suggested_price"] == 70
+    assert board["price_action"] == "season"
+    assert board["forecast_base"] == 65.0
+    assert board["forecast_units"] == round(65 * board["demand_level"], 2)
+    assert board["suggested_price"] >= 40
     book = board["workbook"]
     assert " / 4 = 65" in " ".join(book["forecast"]["lines"])
     assert book["factors"]["weeks"] == 7

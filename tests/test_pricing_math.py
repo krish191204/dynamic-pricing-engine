@@ -1,4 +1,22 @@
+from app.apparel import demand_level
+from app.apparel import demand_level
 from app.pricing_math import price_curve, score_price
+
+
+def test_apparel_demand_level_examples():
+    assert demand_level(0, 0) == 1.0
+    assert demand_level(0, 1) == 1.05
+    assert abs(demand_level(0.01, 0) - (1 - 0.30 * 0.01)) < 1e-9
+    assert demand_level(5, 0) == 0.80
+    assert demand_level(-5, 1) == 1.20
+
+
+def test_apparel_demand_level_examples():
+    assert demand_level(0, 0) == 1.0
+    assert demand_level(0, 1) == 1.05
+    assert abs(demand_level(0.01, 0) - (1 - 0.30 * 0.01)) < 1e-9
+    assert demand_level(5, 0) == 0.80
+    assert demand_level(-5, 1) == 1.20
 
 
 def test_score_price_matches_the_written_formula():

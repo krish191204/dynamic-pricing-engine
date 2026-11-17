@@ -25,6 +25,17 @@ These are limits on the system, not missing features. They can be checked.
 
 C1 is why a real-time market API is out of this release. It can be discussed in the report as Phase 2. It is not an open bug.
 
+C3 still applies to the baseline and the slope. The four-week mean is the shop baseline. The typed sales-fall percent is the only price slope. The charge itself is the first week of the season path in [APPAREL.md](APPAREL.md). A pricing run reads local files only.
+
+## Apparel industry layer
+
+Follow [APPAREL.md](APPAREL.md). That file is the handoff. The page stays. The charge becomes the first step of a markdown path over the weeks until the stock loses its value. Tweets use a 5% prior until eight weekly scores earn a coefficient against residual units. The proof on the page is a replay of the rule against always holding, on the typed demand curve.
+
+| Reading | Source | In the forecast |
+|---|---|---|
+| US apparel CPI (`CPIAPPSL`, seasonally adjusted) | `data/apparel/cpi_apparel.csv` | Three-month move, pass-through 0.30. Not a garment price. |
+| Post score | `data/apparel/sentiment.csv` | Shrunk by hits. Coefficient is the prior 0.05 until the history estimates it. |
+
 ## Who depends on whom
 
 ```mermaid
