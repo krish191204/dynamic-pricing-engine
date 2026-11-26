@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from app.agents.guardrail_agent import GuardrailAgent
+from app.context import RunContext
 from app.desk import season_path
 from app.orchestrator import run_analysis
 
@@ -156,6 +158,45 @@ def test_guardrail_blocks_price_below_cost(tmp_path: Path):
         sales_drop_percent=10,
     )
     assert result["dashboard"]["suggested_price"] >= 12
+
+
+def test_cost_above_the_20_percent_fence_stops_the_run(tmp_path: Path):
+    csv_path = tmp_path / "dear.csv"
+    lines = ["date,product,price,quantity,invoice"]
+    days = ["2024-08-05", "2024-08-12", "2024-08-19", "2024-08-26", "2024-09-02"]
+    for index, day in enumerate(days):
+        lines.append(f"{day},MUG-1,10,10,M{index}")
+    csv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Cost 13 vs shelf 10: no price is both at least cost and within 20% of 10.
+    result = analyse(
+        csv_path,
+        "MUG-1",
+        stock_on_hand=50,
+        unit_cost=13,
+        weeks_until_value_loss=4,
+        competitor_price=12,
+        sales_drop_percent=10,
+    )
+    assert result["dashboard"]["status"] == "failed"
+    assert any("more than 20% above" in error for error in result["errors"])
+
+
+def test_guardrail_never_ends_under_cost():
+    ctx = RunContext(product_code="MUG-1", stock_on_hand=10, unit_cost=13, csv_path="unused.csv")
+    ctx.current_price = 10
+    ctx.suggested_price = 10
+    GuardrailAgent().run(ctx)
+    assert ctx.suggested_price >= 13
+    assert ctx.blocked
+
+
+def test_guardrail_caps_a_big_raise_at_20_percent():
+    ctx = RunContext(product_code="MUG-1", stock_on_hand=10, unit_cost=5, csv_path="unused.csv")
+    ctx.current_price = 10
+    ctx.suggested_price = 20
+    GuardrailAgent().run(ctx)
+    assert ctx.suggested_price == 12
+    assert not ctx.blocked
 
 
 def test_uci_hanging_heart_sample_raises_and_asks_to_reorder():

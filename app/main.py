@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
 from html import escape
 from pathlib import Path
@@ -48,8 +49,9 @@ SAMPLES = {
 LOGIN_USER = "SE123"
 LOGIN_PASS = "SE123"
 COOKIE = "session"
-# Signs the cookie so a made-up value is rejected. Not an environment secret.
-COOKIE_SECRET = b"comp-s350f-dynamic-pricing-session"
+# Signs the cookie so a made-up value is rejected. C4: the key is never in git.
+# Set SESSION_SECRET to keep sign-ins across restarts; otherwise each start picks a random key.
+COOKIE_SECRET = os.environ.get("SESSION_SECRET", "").encode() or secrets.token_bytes(32)
 TOKEN = hmac.new(COOKIE_SECRET, b"ok", hashlib.sha256).hexdigest()
 
 

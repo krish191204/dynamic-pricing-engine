@@ -142,6 +142,29 @@
     }
     .insights ol { margin: 8px 0 0; padding-left: 18px; }
     .insights li { margin: 6px 0; max-width: 62ch; }
+    .hero { margin: 0 0 18px; }
+    .badge {
+      display: inline-block;
+      margin: 0 0 10px;
+      padding: 3px 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--raised);
+      color: var(--text);
+      font-size: 12px;
+    }
+    .strip { margin: 0 0 8px; max-width: 62ch; color: var(--muted); font-size: 13px; line-height: 1.45; }
+    .whatif { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--rule); }
+    .linkish {
+      margin-left: 6px;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--chart);
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+    }
     .working {
       margin: 16px 0 0;
       border-top: 1px solid var(--rule);
@@ -415,8 +438,8 @@
 
       <section class="step" data-step="price" data-read="true" hidden>
         <p class="kicker">6 of 9 · Price</p>
-        <h2>Season path</h2>
-        <p class="ask">The charge is week 1 of a markdown path over the season—not the best of hold, 15% off, or match market. Below: the path, a replay vs always holding shelf price, then those four single-week rules for comparison.</p>
+        <h2>What to charge now</h2>
+        <p class="ask">The charge is week 1 of a plan for the weeks left before your stock loses value. Under it: the plan week by week, its profit against keeping last week's price, and a what-if chart.</p>
         <div id="price-body"></div>
       </section>
 
@@ -430,7 +453,7 @@
       <section class="step" data-step="trust" data-read="true" hidden>
         <p class="kicker">8 of 9 · Trust</p>
         <h2>Can you trust the file?</h2>
-        <p class="ask">One check: how wrong was last week’s forecast. Dropped invoices and factor scores stay under Show working.</p>
+        <p class="ask">Two checks: how wrong last week’s forecast was, and how many rows were dropped. The dropped invoices and factor scores are listed under Show working.</p>
         <div id="trust-body"></div>
       </section>
 
@@ -456,7 +479,10 @@
     const next = document.querySelector("#next");
     const fileName = document.querySelector("#file-name");
     const runError = document.querySelector("#run-error");
-    const names = { hold: "Hold", mark_down: "Mark down", raise: "Raise", match_market: "Match market", season: "Season path" };
+    const names = { hold: "Hold", mark_down: "Mark down", raise: "Raise", match_market: "Match market", season: "Weeks-left plan" };
+    // Same word lists as _POSITIVE / _NEGATIVE in app/apparel.py (tests/test_page.py checks they match).
+    const POSITIVE_WORDS = ["love", "loved", "great", "good", "beautiful", "perfect", "buy", "best", "amazing"];
+    const NEGATIVE_WORDS = ["hate", "hated", "bad", "disappointing", "disappointed", "worst", "ugly", "awful", "return"];
     const labels = ["Product", "Stock", "Market", "Sales", "Forecast", "Price", "Cover", "Trust", "Stats"];
     let index = 0;
     let board = null;
@@ -494,6 +520,9 @@
     // Debounce POST /curve while dragging the posts slider.
     let curveTimer = null;
     let postHits = 0;
+    // Last POST /curve answer. Only the what-if chart reads it; board keeps the run.
+    let whatIf = null;
+    let curveTicket = 0;
 
     form.addEventListener("input", (event) => {
       // Sliders/paste on the price step must not wipe the finished run.
@@ -630,7 +659,7 @@
       </svg>`;
     }
 
-    function bindSlider(curve, suggested) {
+    function bindSlider(curve, suggested, forecastUnits) {
       const input = document.querySelector("#try-price");
       const now = document.querySelector("#try-now");
       const readout = document.querySelector("#try-readout");
@@ -645,7 +674,7 @@
         if (readout) readout.textContent = trying;
         input.setAttribute("aria-valuetext", trying);
         chartHost.innerHTML = responseChart(curve, suggested.price, point.price, decision);
-        setChartCaption(board.forecast_units, point);
+        setChartCaption(forecastUnits, point);
       };
       input.addEventListener("input", (event) => {
         event.stopPropagation();
@@ -667,48 +696,37 @@
       return ((clamped - 0.8) / 0.4) * 100;
     }
 
-    function flowsHtml(previewScore) {
+    // view: a POST /curve answer for the what-if chart; omitted means the run itself.
+    function flowsHtml(view) {
       if (!board || board.forecast_base == null) return "";
+      const data = view || board;
       const base = board.forecast_base;
-      const units = board.forecast_units;
-      const level = board.demand_level;
-      const score = previewScore != null ? previewScore : Number(board.sentiment_score) || 0;
+      const units = data.forecast_units;
+      const level = data.demand_level;
+      const score = Number(data.sentiment_score) || 0;
+      const postsSub = view
+        ? `What-if, as ${num(view.hits)} posts`
+        : board.sentiment_posts ? `${board.sentiment_posts} cached` : "None cached";
       const indexNum = board.apparel_index != null ? num(board.apparel_index) : "—";
       const indexSub = board.apparel_index != null
         ? `${escapeHtml(board.apparel_month || "")} · ${(Number(board.apparel_move) * 100).toFixed(2)}% vs 3 mo`
         : escapeHtml(board.apparel_note || "Not applied");
       const pos = levelBarPosition(level);
-      return `<div class="flows" id="flows-panel" aria-label="Three demand inputs">
-        <div class="flow-card"><span class="name">1 · Your sales file</span><strong id="flows-base">${num(base)}</strong>Four-week mean</div>
+      return `<div class="flows" aria-label="Three demand inputs">
+        <div class="flow-card"><span class="name">1 · Your sales file</span><strong>${num(base)}</strong>Four-week mean</div>
         <div class="flow-card"><span class="name">2 · US apparel index</span><strong>${indexNum}</strong>${indexSub}</div>
-        <div class="flow-card"><span class="name">3 · Post mood</span><strong id="flows-score">${score >= 0 ? "+" : ""}${score.toFixed(1)}</strong>${board.sentiment_posts ? `${board.sentiment_posts} cached` : "Move slider below"}</div>
-        <div class="flow-merge" id="flows-merge">Level <strong id="flows-level">${Number(level).toFixed(4)}</strong> → <strong id="flows-units">${num(units)}</strong> units/week drives this chart
+        <div class="flow-card"><span class="name">3 · Post mood</span><strong>${score >= 0 ? "+" : ""}${score.toFixed(2)}</strong>${postsSub}</div>
+        <div class="flow-merge">Level <strong>${Number(level).toFixed(4)}</strong> → <strong>${num(units)}</strong> units/week drives this chart
           <div class="level-bar" title="Demand level 0.8–1.2"><span style="left:${pos.toFixed(1)}%"></span></div>
         </div>
       </div>`;
-    }
-
-    // Instant UI while waiting for /curve (same constants as demand_level in Python).
-    function patchFlowsScore(score) {
-      const scoreEl = document.querySelector("#flows-score");
-      const levelEl = document.querySelector("#flows-level");
-      const unitsEl = document.querySelector("#flows-units");
-      if (scoreEl) scoreEl.textContent = `${score >= 0 ? "+" : ""}${Number(score).toFixed(1)}`;
-      if (!board || board.forecast_base == null) return;
-      const level = (1 - 0.3 * Number(board.apparel_move || 0)) * (1 + 0.05 * score);
-      const clamped = Math.max(0.8, Math.min(1.2, level));
-      const units = Math.round(board.forecast_base * clamped * 100) / 100;
-      if (levelEl) levelEl.textContent = clamped.toFixed(4);
-      if (unitsEl) unitsEl.textContent = num(units);
-      const knob = document.querySelector(".level-bar span");
-      if (knob) knob.style.left = `${levelBarPosition(clamped).toFixed(1)}%`;
     }
 
     function setChartCaption(forecastUnits, point) {
       const el = document.querySelector("#chart-caption");
       if (!el) return;
       const atPrice = point
-        ? ` At ${money(point.price)}, demand is about ${unitsPhrase(point.demand)} and profit is ${moneyClause(point)}.`
+        ? ` At ${money(point.price)}, demand is about ${unitsPhrase(point.demand)} and ${moneyClause(point)}.`
         : "";
       el.textContent = `This curve uses ${num(forecastUnits)} units/week after all three flows.${atPrice}`;
     }
@@ -734,7 +752,7 @@
     function insightsHtml() {
       const lines = board.insights || (board.workbook && board.workbook.insights) || [];
       if (!lines.length) return "";
-      return `<div class="insights" id="manager-insights">
+      return `<div class="insights">
         <strong>What matters</strong>
         <ol>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ol>
       </div>`;
@@ -765,11 +783,16 @@
       }
       const postBit = hits
         ? `Posts: raw ${raw >= 0 ? "+" : ""}${raw.toFixed(2)}, ${hits} hits → shrunk ${shrunk >= 0 ? "+" : ""}${shrunk.toFixed(3)}. `
-        : "Posts: no scored hits in the cache yet (slider assumes 20 hits for what-if). ";
+        : "Posts: none cached for this run, so they add nothing here. (The what-if slider on the Price step counts a score as 20 posts.) ";
       return `<div class="desk-callout" id="forecast-bridge">
         <strong>News on top of the four-week mean.</strong> ${bridge}
         <p style="margin:8px 0 0">${postBit}Tweet lift coefficient β = ${beta.toFixed(3)} (<strong>${escapeHtml(status)}</strong>).</p>
       </div>`;
+    }
+
+    function weeksPhrase(value) {
+      const n = Number(value);
+      return `${num(n)} week${n === 1 ? "" : "s"}`;
     }
 
     function seasonDeskCallout() {
@@ -778,35 +801,145 @@
       const steps = board.season_weeks || [];
       const pathProfit = board.season_path_profit;
       const holdProfit = board.season_hold_profit;
-      const delta = pathProfit != null && holdProfit != null ? (pathProfit - holdProfit).toFixed(2) : null;
+      const delta = pathProfit != null && holdProfit != null ? Number(pathProfit) - Number(holdProfit) : null;
       const rows = steps.map((step, i) => (
-        `<tr><td>Week ${i + 1}</td><td class="num">${money(step.price)}</td><td class="num">${num(step.sold)}</td><td class="num">${num(step.stock_after)}</td></tr>`
+        `<tr><td>Week ${i + 1}${i === 0 ? " (now)" : ""}</td><td class="num">${money(step.price)}</td><td class="num">${num(step.sold)}</td><td class="num">${num(step.stock_after)}</td></tr>`
       )).join("");
       const table = rows
-        ? `<table class="path-table" aria-label="Season markdown path">
+        ? `<table class="path-table" aria-label="Plan for the weeks left">
             <thead><tr><th></th><th class="num">Price</th><th class="num">Sell</th><th class="num">Stock after</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>`
         : "";
       const profitLine = delta != null
-        ? `Path profit ${money(pathProfit)} vs holding shelf price every week ${money(holdProfit)} (Δ ${delta >= 0 ? "+" : ""}${money(Number(delta))}).`
+        ? `Plan profit ${money(pathProfit)} vs keeping last week's price every week ${money(holdProfit)} (${delta >= 0 ? "+" : "−"}${money(Math.abs(delta))}).`
         : "";
       const backtest = (board.workbook || {}).backtest || {};
       const replay = backtest.lines && backtest.lines.find((line) => line.startsWith("On the demand curve"));
       return `<div class="desk-callout" id="season-charge">
-        <strong>Week 1 of the season path</strong> (horizon ${num(horizon)} weeks). This is the charge—not the winner of hold / 15% off / match market.
+        <strong>Plan for the ${weeksPhrase(horizon)} left.</strong> Week 1 is the charge above. Each later week stays within 20% of the week before and never goes under cost.
         ${table}
         ${profitLine ? `<p style="margin:10px 0 0">${escapeHtml(profitLine)}</p>` : ""}
         ${replay ? `<p class="quiet" style="margin:8px 0 0">${escapeHtml(replay)}</p>` : ""}
       </div>`;
     }
 
-    // Server recomputes forecast_units and price_curve; suggested_price headline unchanged.
+    function signedScore(value) {
+      const n = Number(value) || 0;
+      return `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(1)}`;
+    }
+
+    function runPostScore() {
+      const raw = board.sentiment_raw != null ? Number(board.sentiment_raw) : Number(board.sentiment_score);
+      return Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
+    }
+
+    function bridgeStripHtml() {
+      const base = board.forecast_base;
+      const units = board.forecast_units;
+      if (base == null || units == null) return "";
+      const signed = (value) => `${Number(value) >= 0 ? "+" : "−"}${num(Math.abs(Number(value)))}`;
+      const beta = board.beta != null ? Number(board.beta) : 0.05;
+      const hits = Number(board.sentiment_hits) || 0;
+      const parts = [`your four-week mean ${num(base)}`];
+      if (board.units_from_cpi != null) parts.push(`apparel CPI ${signed(board.units_from_cpi)}`);
+      if (board.units_from_posts != null) {
+        parts.push(`posts ${signed(board.units_from_posts)} (${hits ? `${hits} hits` : "none cached"}, β ${beta.toFixed(3)} ${escapeHtml(board.beta_status || "prior")})`);
+      }
+      return `<p class="strip" id="forecast-strip">Priced on ${num(units)} units/week: ${parts.join(" · ")}.</p>`;
+    }
+
+    function heroHtml(decision) {
+      const kicker = board.price_action === "season"
+        ? `Charge now · week 1 of the plan for the ${weeksPhrase(board.season_horizon || board.weeks_until_value_loss)} left`
+        : "Suggested price";
+      const moved = (board.guardrails || []).filter((note) => !note.startsWith("Price stays above cost"));
+      return `<div class="hero" id="price-hero">
+        <p class="badge" id="rec-badge">Recommendation only · nothing is sent to a till</p>
+        <p class="kicker">${kicker}</p>
+        <p class="figure">${money(board.suggested_price)}</p>
+        <p class="decision" id="decision">${escapeHtml(decision)}</p>
+        ${bridgeStripHtml()}
+        ${moved.map((note) => `<p class="quiet">${escapeHtml(note)}</p>`).join("")}
+      </div>`;
+    }
+
+    function whatIfHtml() {
+      if (!(board.price_curve || []).length) return "";
+      const raw = runPostScore();
+      return `<section class="whatif" id="whatif" aria-label="What-if chart">
+        <p class="kicker">What-if · moves this chart only. The charge above stays.</p>
+        <div id="whatif-chart"></div>
+        <label class="try" for="post-score">Post mood (−1 to +1) <span id="post-now">${signedScore(raw)}</span>
+          <input id="post-score" type="range" min="-1" max="1" step="0.1" value="${raw}" />
+        </label>
+        <label class="try" for="post-paste">Or paste a few posts to score on this page
+          <input id="post-paste" type="text" placeholder="Optional lines, scored on this page only" />
+        </label>
+        <p class="quiet" id="whatif-note"></p>
+      </section>`;
+    }
+
+    function whatIfNote() {
+      if (!whatIf) {
+        const hits = Number(board.sentiment_hits) || 0;
+        return hits
+          ? `Starts at the cached post mood (${hits} hits).`
+          : "No posts are cached for this run. A what-if score counts as 20 posts, which gives it half weight.";
+      }
+      return `What-if: post mood ${signedScore(whatIf.raw)} counted as ${num(whatIf.hits)} posts gives ${num(whatIf.forecast_units)} units/week (the run used ${num(board.forecast_units)}). The charge above did not change.<button type="button" class="linkish" id="whatif-reset">Back to the run</button>`;
+    }
+
+    function fillWhatIf(keepIndex) {
+      const host = document.querySelector("#whatif-chart");
+      if (!host) return;
+      const view = whatIf || board;
+      const curve = view.price_curve || [];
+      const suggested = nearest(curve, board.suggested_price);
+      if (!curve.length || !suggested) {
+        host.innerHTML = "";
+        return;
+      }
+      const start = keepIndex != null
+        ? Math.max(0, Math.min(keepIndex, curve.length - 1))
+        : curve.indexOf(suggested);
+      host.innerHTML = `
+        ${flowsHtml(whatIf)}
+        <p class="chart-caption" id="chart-caption"></p><div id="response-chart"></div>
+        <p class="quiet">Profit line · units left (bars). Dashed line = the charge above.</p>
+        <label class="try" for="try-price">Try another price <span id="try-now"></span>
+          <input id="try-price" type="range" min="0" max="${curve.length - 1}" step="1" value="${start}" aria-describedby="decision" />
+        </label>
+        <p id="try-readout"></p>`;
+      bindSlider(curve, suggested, view.forecast_units);
+      const note = document.querySelector("#whatif-note");
+      if (note) note.innerHTML = whatIfNote();
+      const reset = document.querySelector("#whatif-reset");
+      if (reset) reset.addEventListener("click", resetWhatIf);
+    }
+
+    function resetWhatIf() {
+      clearTimeout(curveTimer);
+      curveTicket += 1;
+      whatIf = null;
+      postHits = Number(board.sentiment_hits) || 0;
+      const raw = runPostScore();
+      const scoreInput = document.querySelector("#post-score");
+      const pasteInput = document.querySelector("#post-paste");
+      const now = document.querySelector("#post-now");
+      if (scoreInput) scoreInput.value = String(raw);
+      if (pasteInput) pasteInput.value = "";
+      if (now) now.textContent = signedScore(raw);
+      fillWhatIf();
+    }
+
+    // Server recomputes forecast_units and price_curve for the what-if chart only.
     async function rescoreCurve(sentiment, hits) {
       if (!board || board.forecast_base == null) return;
       const priceInput = document.querySelector("#try-price");
       const keepIndex = priceInput ? Number(priceInput.value) : null;
-      const useHits = hits != null ? hits : (postHits || board.sentiment_hits || 20);
+      const useHits = hits != null ? hits : (postHits || Number(board.sentiment_hits) || 20);
+      const ticket = ++curveTicket;
       const payload = {
         forecast_base: board.forecast_base,
         current_price: board.current_price,
@@ -827,27 +960,22 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (!response.ok || ticket !== curveTicket) return;
       const data = await response.json();
-      if (data.errors) return;
-      board.forecast_units = data.forecast_units;
-      board.demand_level = data.demand_level;
-      board.sentiment_score = data.sentiment_score;
-      board.sentiment_hits = data.sentiment_hits ?? useHits;
-      board.price_curve = data.price_curve;
-      fillPrice();
-      if (keepIndex != null) {
-        const slider = document.querySelector("#try-price");
-        if (slider) {
-          const max = (board.price_curve || []).length - 1;
-          slider.value = String(Math.max(0, Math.min(keepIndex, max)));
-          slider.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-      }
+      if (data.errors || ticket !== curveTicket) return;
+      whatIf = { ...data, raw: sentiment, hits: useHits };
+      fillWhatIf(keepIndex);
     }
 
     function bindPosts() {
       const scoreInput = document.querySelector("#post-score");
       const pasteInput = document.querySelector("#post-paste");
+      const pos = new Set(POSITIVE_WORDS);
+      const neg = new Set(NEGATIVE_WORDS);
+      const showScore = (value) => {
+        const now = document.querySelector("#post-now");
+        if (now) now.textContent = signedScore(value);
+      };
       const bump = (value, hits) => {
         clearTimeout(curveTimer);
         curveTimer = setTimeout(() => rescoreCurve(value, hits), 200);
@@ -856,9 +984,7 @@
         scoreInput.addEventListener("input", (event) => {
           event.stopPropagation();
           const value = Number(scoreInput.value);
-          const now = document.querySelector("#post-now");
-          if (now) now.textContent = value.toFixed(1);
-          patchFlowsScore(value);
+          showScore(value);
           bump(value);
         });
       }
@@ -867,14 +993,10 @@
           event.stopPropagation();
           const text = pasteInput.value.trim();
           if (!text) {
-            const reset = board.sentiment_score != null ? Number(board.sentiment_score) : 0;
-            if (scoreInput) scoreInput.value = String(reset);
-            bump(reset);
+            resetWhatIf();
             return;
           }
           const words = text.toLowerCase().match(/[a-z]+/g) || [];
-          const pos = new Set(["love", "loved", "great", "good", "beautiful", "perfect", "buy", "best", "amazing"]);
-          const neg = new Set(["hate", "hated", "bad", "disappointing", "disappointed", "worst", "ugly", "awful", "return"]);
           let hp = 0;
           let hn = 0;
           words.forEach((w) => { if (pos.has(w)) hp += 1; else if (neg.has(w)) hn += 1; });
@@ -882,6 +1004,7 @@
           postHits = hits;
           const score = hits ? Math.max(-1, Math.min(1, (hp - hn) / hits)) : 0;
           if (scoreInput) scoreInput.value = String(score.toFixed(1));
+          showScore(score);
           bump(score, hits);
         });
       }
@@ -893,47 +1016,21 @@
       const suggested = nearest(curve, board.suggested_price);
       const current = nearest(curve, board.current_price);
       const weak = board.mape != null && Number(board.mape) >= 50;
-      const drop = Number(board.sales_drop_percent);
-      const rule = drop === 0
-        ? "You said sales do not change when the price changes. The line uses that."
-        : `A 10% higher price cuts sales by ${num(drop)}%. That is the number you typed. The line uses that, and nothing else.`;
       const decision = suggested
         ? decisionText(suggested, current)
         : `Charge ${money(board.suggested_price)}.`;
-      const start = curve.reduce((best, point, i) => (
-        Math.abs(point.price - Number(board.suggested_price)) < Math.abs(curve[best].price - Number(board.suggested_price)) ? i : best
-      ), 0);
       const options = (board.price_options || []).map((option) => {
         const chosen = option.action === (board.price_action || "");
         const loss = Number(option.profit) < 0 ? " loss" : "";
         const name = names[option.action] || option.action;
         return `<tr class="${chosen ? "chosen" : ""}"><td>${escapeHtml(name)}${chosen ? ' <span class="tag">Chosen</span>' : ""}</td><td class="num">${money(option.price)}</td><td class="num">${num(option.demand)}</td><td class="num${loss}">${money(option.profit)}</td></tr>`;
       }).join("");
-      const moved = (board.guardrails || []).filter((note) => !note.startsWith("Price stays above cost"));
-      const seasonKicker = board.price_action === "season"
-        ? 'Season path · week 1 charge <span class="tag">Chosen</span>'
-        : "Suggested price";
       document.querySelector("#price-body").innerHTML = `
-        ${insightsHtml()}
         ${weak ? `<p class="caution">${escapeHtml(board.evaluation || "This sketch is rough.")}</p>` : ""}
+        ${heroHtml(decision)}
         ${seasonDeskCallout()}
-        <p class="kicker">${seasonKicker}</p>
-        <p class="figure">${money(board.suggested_price)}</p>
-        <p class="decision" id="decision">${escapeHtml(decision)}</p>
-        ${flowsHtml()}
-        ${curve.length ? `<p class="chart-caption" id="chart-caption"></p><div id="response-chart"></div>
-          <p class="quiet">Profit line · units left (bars). Dashed line = suggested price. <strong>Posts slider reshapes the whole curve;</strong> price slider walks it.</p>
-          <label class="try" for="try-price">Try another price <span id="try-now"></span>
-            <input id="try-price" type="range" min="0" max="${curve.length - 1}" step="1" value="${start}" aria-describedby="decision" />
-          </label>
-          <p id="try-readout"></p>
-          <label class="try" for="post-score">Posts this week <span id="post-now">${num(board.sentiment_score)}</span>
-            <input id="post-score" type="range" min="-1" max="1" step="0.1" value="${Number(board.sentiment_score) || 0}" />
-          </label>
-          <label class="try" for="post-paste">Paste a few posts
-            <input id="post-paste" type="text" placeholder="Optional lines to score locally" />
-          </label>` : ""}
-        ${moved.map((note) => `<p class="quiet">${escapeHtml(note)}</p>`).join("")}
+        ${insightsHtml()}
+        ${whatIfHtml()}
         ${workingHtml(`
         <p class="kicker">Single-week rules (reference—not the charge)</p>
         <table>
@@ -945,10 +1042,8 @@
         ${workHtml(book.profit)}
         ${workHtml(book.season)}
         ${workHtml(book.backtest)}`)}`;
-      if (curve.length && suggested) {
-        bindSlider(curve, suggested);
-        bindPosts();
-      }
+      fillWhatIf();
+      bindPosts();
     }
 
     function paint() {
@@ -1180,12 +1275,18 @@
         <p>Weeks of cover. The stock call is <strong>${escapeHtml(alert)}</strong>.</p>
         ${workingHtml(`<p>${escapeHtml(board.inventory_reason || "")}</p>${workHtml(book.cover)}`)}`;
       const problems = [...(board.warnings || []), ...(board.dropped || [])];
+      const droppedCount = Number(board.dropped_rows) || 0;
+      const warningCount = (board.warnings || []).length;
+      const countLine = droppedCount || warningCount
+        ? `<p id="drop-count">${num(droppedCount)} row${droppedCount === 1 ? "" : "s"} dropped and ${num(warningCount)} warning${warningCount === 1 ? "" : "s"} raised. Each one is listed under Show working.</p>`
+        : `<p id="drop-count">No rows were dropped and no warning was raised.</p>`;
       const list = problems.length
         ? `<ul class="problems">${problems.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
-        : `<p>No rows were dropped and no warning was raised.</p>`;
+        : "";
       const guards = (board.guardrails || []).filter((note) => !note.startsWith("Price stays above cost"));
       document.querySelector("#trust-body").innerHTML = `
         ${weak ? `<p class="caution">${escapeHtml(board.evaluation || "")}</p>` : `<p>${escapeHtml(board.evaluation || "No hold-out miss on this file.")}</p>`}
+        ${countLine}
         ${workingHtml(`${list}
         ${guards.length ? `<p class="quiet">${escapeHtml(guards.join(" "))}</p>` : ""}
         ${workHtml(book.holdout)}
@@ -1249,6 +1350,8 @@
         }
         board = body.dashboard;
         postHits = Number(board.sentiment_hits) || 0;
+        whatIf = null;
+        curveTicket += 1;
         fillResults();
         show(3);
       } finally {

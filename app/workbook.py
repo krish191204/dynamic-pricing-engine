@@ -96,11 +96,13 @@ def manager_insights(ctx) -> list[str]:
         horizon = ctx.season_horizon or int(round(ctx.weeks_until_value_loss or 1))
         if delta >= 0:
             lines.append(
-                f"Season path over {horizon} weeks beats holding shelf every week by {delta:g} on the typed demand rule."
+                f"The plan for the {horizon} weeks left beats keeping last week's price by {delta:g} "
+                "on the sales-fall % you typed."
             )
         else:
             lines.append(
-                f"Season path over {horizon} weeks trails holding shelf by {abs(delta):g} on the typed demand rule."
+                f"The plan for the {horizon} weeks left trails keeping last week's price by {abs(delta):g} "
+                "on the sales-fall % you typed."
             )
     status = getattr(ctx, "beta_status", "prior")
     beta = getattr(ctx, "beta", 0.05)
@@ -320,6 +322,6 @@ def explain_run(ctx) -> dict[str, Any]:
             "title": "Factor desk on this product",
             "lines": factor_lines(factors),
         },
-        "season": {"title": "Season markdown path", "lines": season_lines},
+        "season": {"title": "Plan for the weeks left (markdown path)", "lines": season_lines},
         "backtest": {"title": "Rule replay on typed demand", "lines": backtest_lines},
     }

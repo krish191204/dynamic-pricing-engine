@@ -69,6 +69,13 @@ class PricingAgent(Agent):
             ctx.unit_cost,
             horizon,
         )
+        if not plan.weeks and ctx.stock_on_hand > 0 and ctx.unit_cost > current:
+            ctx.errors.append(
+                f"Unit cost {ctx.unit_cost:g} is more than 20% above the current price {current:g}. "
+                "No week-1 price covers cost inside the 20% step, so there is nothing safe to recommend. "
+                "Check the unit cost against the prices in the sales file."
+            )
+            return ctx
         ctx.price_action = "season"
         ctx.suggested_price = plan.first_price
         ctx.season_weeks = plan.weeks
@@ -85,8 +92,8 @@ class PricingAgent(Agent):
         delta = round(plan.path_profit - plan.hold_profit, 2)
         sign = "above" if delta >= 0 else "below"
         ctx.pricing_reason = (
-            f"Season path over {plan.horizon} weeks starts at {plan.first_price:g}. "
-            f"Path profit {plan.path_profit:g} is {sign} holding {current:g} "
+            f"The plan for the {plan.horizon} weeks left starts at {plan.first_price:g}. "
+            f"Its profit {plan.path_profit:g} is {sign} holding {current:g} "
             f"every week ({plan.hold_profit:g}) by {abs(delta):g} on the same demand rule."
         )
         self.note(ctx, ctx.price_action)

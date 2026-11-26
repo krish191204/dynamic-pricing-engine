@@ -1,13 +1,15 @@
 # Dynamic pricing engine (apparel desk)
 
-A **recommendation tool** for pricing one product for the rest of a season. It stands in for a pricing person a small shop cannot hire. Nothing is written to a till.
+A **recommendation tool** for pricing one apparel product over the weeks left before its stock loses value. It stands in for a pricing person a small shop cannot hire. Nothing is written to a till.
+
+Working on the code? Read [`AGENTS.md`](AGENTS.md) (plan, requirements, maths) and [`docs/HANDOFF.md`](docs/HANDOFF.md) (current state, how to run) first.
 
 ## Overall purpose
 
 1. Read a sales history for **one SKU**.
 2. Forecast next week’s units from the **four-week mean**, then nudge that baseline with **cached apparel CPI** and **cached post sentiment** (tweets only move the forecast after they have earned a coefficient).
-3. Recommend a **week-1 charge** from a **season markdown path** (not “pick the best of hold / 15% off / match market”).
-4. Show a short **manager insight strip**, a path table, and a **replay** of the rule vs always holding shelf price on the demand curve you typed.
+3. Recommend a **week-1 charge**: the first week of a **plan for the weeks left** (a markdown path), not “pick the best of hold / 15% off / match market”.
+4. Show the charge first, with a *recommendation only* badge and the forecast it was priced on. Then the week-by-week plan, a short **What matters** list, a **replay** of the rule vs always holding last week's price, and a what-if chart that never changes the charge.
 
 Login for the course demo: username **`SE123`**, password **`SE123`**. No account database; a cookie gates the wizard.
 
@@ -16,7 +18,7 @@ Constraints (see `docs/PLAN.md` / `docs/APPAREL.md`):
 - **C1** — Runs do not fetch live market prices. You type the market dollar. CPI is never a shelf price.
 - **C2** — Output is a recommendation.
 - **C3** — Forecast base stays the four-week mean; the typed “sales fall if price rises 10%” stays the demand slope inside scoring.
-- **C4** — Secrets stay out of git (use `.env` locally; see `.env.example`).
+- **C4** — Secrets stay out of git (use `.env` locally; see `.env.example`). The login cookie is signed with `SESSION_SECRET` if set, otherwise a random key per start.
 
 ---
 
@@ -128,6 +130,7 @@ python3 -m app.kaggle_sample      # re-download Kaggle extract (needs ~/.kaggle/
 | File | What it is |
 |---|---|
 | `APPAREL.md` | Handoff spec for the apparel pricing desk (shrink, β, season path, replay). |
+| `HANDOFF.md` | State of the repo for the next person or agent: what changed, how to run, what is next. |
 | `PLAN.md` | Phase plan and constraints. |
 | `DATA.md` | Data notes. |
 | `TEAM.md` / `PROFILES.md` | Team / ownership notes. |
@@ -140,7 +143,9 @@ python3 -m app.kaggle_sample      # re-download Kaggle extract (needs ~/.kaggle/
 
 | File | Covers |
 |---|---|
-| `test_pipeline.py` | Full agent chain; season-path suggestions; bread / UCI / jacket fixtures |
+| `test_pipeline.py` | Full agent chain; week-1 charge from the plan; cost vs the 20% fence; guardrail order; bread / UCI / jacket fixtures |
+| `test_api.py` | Route functions called directly: `/health`, sign-in gate, Kaggle run, `/curve` shrink by hits |
+| `test_page.py` | `index.html` wording: recommendation badge, what-if label, word lists match `apparel.py` |
 | `test_desk.py` | Shrink, β prior/estimated/rejected, season path, replay needs five weeks |
 | `test_apparel.py` | CPI parse, sentiment score+hits, refresh helpers |
 | `test_kaggle_sample.py` | Kaggle SKU 799 on disk + runs a season path |
@@ -156,7 +161,7 @@ python3 -m app.kaggle_sample      # re-download Kaggle extract (needs ~/.kaggle/
 Sales file  →  intake / clean / weekly buckets
            →  forecast_base (4-week mean)
            →  × CPI factor × (1 + β × shrunk posts)  →  forecast_units
-           →  season path on typed demand → week-1 price
+           →  plan for the weeks left (season_path) on typed demand → week-1 price
            →  guardrails → dashboard + insights + workbook
 ```
 

@@ -1,13 +1,13 @@
 # Project plan
 
-One product in, three answers out: units next week, a price action (hold, mark down, or raise), and a stock alert (reorder, clear, or ok). A manager approves. Nothing changes a live shop.
+One apparel product in, three answers out: units next week, a week-1 price (the first week of a plan for the weeks left), and a stock alert (reorder, clear, or ok). The price is a recommendation only. Nothing changes a live shop. The current iteration plan is [AGENTS.md](../AGENTS.md); the state of the repo is in [HANDOFF.md](HANDOFF.md).
 
 ## Dates
 
 | When | Milestone | Proof |
 |---|---|---|
 | 15 Nov | One real product runs end to end, and every agent has a test | `pytest` green; golden file matches `expected.json` |
-| 30 Nov | Upload, saved runs, and an approval name | Reload the page and the same run is still there |
+| 30 Nov | Price step shows the charge first (badge, forecast strip, plan table, what-if chart); shall table S1–S8 locked. Saved runs and approval moved to Phase 2 | `pytest` green; manual UI script in [HANDOFF.md](HANDOFF.md) passes on the Kaggle sample |
 | 8 Dec | Report (1000 words), 15–25 min recording, final logbook | Submitted |
 
 Phase 2 (many products, competitor prices, fancier forecasts, live price changes) is described in the report only.
@@ -61,7 +61,7 @@ Thomas reviews every pull request first. A vague answer goes on the "not yet gro
 1. Sufiyaan exports one real product. Rohan checks it has at least 12 weeks.
 2. Yuncho freezes the drop rules. Sunny freezes the three price rules as named constants.
 3. Thomas freezes the golden file from that product.
-4. Alex adds saved runs. Alvin adds upload and the approval name. Hei shows the forecast bar and the checks.
+4. Alex keeps `/runs`, `/curve`, and the samples working. Alvin keeps the page flow. Hei shows the forecast bar and the checks. (Saved runs and the approval name moved to Phase 2.)
 5. Krish keeps the agent order and writes each scope decision in one line.
 
 ## Out of scope until the report
@@ -69,6 +69,8 @@ Thomas reviews every pull request first. A vague answer goes on the "not yet gro
 Competitor feeds, automatic price changes, a forecast fancier than the four-week mean, and more than one product in one run. The page may show the latest week beside the four-week mean. That is a comparison, not a second model.
 
 ## Next on the page
+
+> Written before the apparel pivot and kept for the record. [AGENTS.md](../AGENTS.md) replaces this list. Saved runs, Approve, and Override are Phase 2. The 8 Dec demo uses the Kaggle SKU 799 sample.
 
 The price is already there. The next work makes a bad file obvious, then makes a run something a manager can save and sign.
 
