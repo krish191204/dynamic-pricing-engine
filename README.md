@@ -11,9 +11,9 @@ Working on the code? Read [`AGENTS.md`](AGENTS.md) (plan, requirements, maths) a
 3. Recommend a **week-1 charge**: the first week of a **plan for the weeks left** (a markdown path), not “pick the best of hold / 15% off / match market”.
 4. Show the charge first, with a *recommendation only* badge and the forecast it was priced on. Then the week-by-week plan, a short **What matters** list, a **replay** of the rule vs always holding last week's price, and a what-if chart that never changes the charge.
 
-Login for the course demo: username **`SE123`**, password **`SE123`**. No account database; a cookie gates the wizard.
+Login: with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env`, the page uses Supabase email accounts (sign in or create one). Without those, the course demo stays username **`SE123`**, password **`SE123`**. Either way a cookie gates the wizard. The service-role key is never used.
 
-Constraints (see `docs/PLAN.md` / `docs/APPAREL.md`):
+Constraints (see `docs/APPAREL.md`):
 
 - **C1** — Runs do not fetch live market prices. You type the market dollar. CPI is never a shelf price.
 - **C2** — Output is a recommendation.
@@ -33,7 +33,7 @@ pip install -r requirements.txt
 python3 -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000 → sign in → tick **Use the Kaggle women’s clothing sample (SKU 799)** → Continue → **Get a price**.
+Open http://127.0.0.1:8000 → sign in → tick **Use the sample (women’s clothing, SKU 89)** → Continue → **Get a price**.
 
 ```bash
 python3 -m pytest tests -q        # unit + pipeline tests (no network)
@@ -99,19 +99,13 @@ python3 -m app.kaggle_sample      # re-download Kaggle extract (needs ~/.kaggle/
 | `dashboard_agent.py` | Pack JSON for the page + workbook |
 | `base.py` / `__init__.py` | Agent base class and ordered list |
 
-### `app/forecasting/`
-
-| File | What it does |
-|---|---|
-| `arena.py` / `series.py` | Earlier forecast-arena experiments; live pricing still uses the four-week mean + desk |
-
 ---
 
 ## `data/` — files the app reads
 
 | File | What it is |
 |---|---|
-| `kaggle_sku_799.csv` | **Default web sample** — real Kaggle women’s clothing sales, SKU `799` (on disk). |
+| `kaggle_sku_799.csv` | Women’s clothing extract for SKU `799`. The page sample is SKU 89 in the full file below. |
 | `apparel/kaggle_sku_799.csv` | Same extract under `apparel/` (kept with the download script). |
 | `apparel/kaggle_women_clothing_sales.csv` | Full converted Kaggle table (all SKUs). |
 | `apparel/SOURCE.txt` | Attribution + re-download instructions for the Kaggle set. |
@@ -130,12 +124,7 @@ python3 -m app.kaggle_sample      # re-download Kaggle extract (needs ~/.kaggle/
 | File | What it is |
 |---|---|
 | `APPAREL.md` | Handoff spec for the apparel pricing desk (shrink, β, season path, replay). |
-| `HANDOFF.md` | State of the repo for the next person or agent: what changed, how to run, what is next. |
-| `PLAN.md` | Phase plan and constraints. |
-| `DATA.md` | Data notes. |
-| `TEAM.md` / `PROFILES.md` | Team / ownership notes. |
-| `PRESENTATION_SCRIPT.md` / `SECTION2_NOTES.md` | Course presentation material. |
-| `build_script_pdf.py` | Helper to build PDF notes (optional). |
+| `HANDOFF.md` | State of the repo: what changed, how to run, what is next. |
 
 ---
 
@@ -173,7 +162,7 @@ Sales file  →  intake / clean / weekly buckets
 
 Source: [Women Clothing Ecommerce Sales Data](https://www.kaggle.com/datasets/shilongzhuang/-women-clothing-ecommerce-sales-data) (shilongzhuang).
 
-Ticking the sample on the page uses `data/kaggle_sku_799.csv` and fills stock **80**, cost **120**, **6** weeks until value loss, market **250**, sales-fall **15%**. Leave “Price now if the report has no price” empty.
+Ticking the sample on the page uses `data/apparel/kaggle_women_clothing_sales.csv` and SKU **89**. It fills stock **6**, cost **100**, **6** weeks until value loss, market **240**, sales-fall **15%**. Leave “Price now if the report has no price” empty. SKU 799 remains in that file.
 
 ---
 

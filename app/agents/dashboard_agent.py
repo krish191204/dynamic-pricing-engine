@@ -90,6 +90,14 @@ class DashboardAgent(Agent):
             "guardrails": ctx.guardrail_notes,
             "evaluation": ctx.evaluation_note,
             "mape": ctx.mape,
+            "backtest": {
+                "usable": bool((ctx.backtest or {}).get("usable")),
+                "steps": (ctx.backtest or {}).get("steps"),
+                "delta": (ctx.backtest or {}).get("delta"),
+                "rule_profit": (ctx.backtest or {}).get("rule_profit"),
+                "hold_profit": (ctx.backtest or {}).get("hold_profit"),
+                "note": (ctx.backtest or {}).get("note") or "",
+            },
             "dropped_rows": len(ctx.dropped),
             "dropped": [
                 f"Invoice {item['invoice']}: {item['reason']}" if item.get("invoice") else item["reason"]

@@ -1,0 +1,194 @@
+"""Sign-in gate.
+
+Supabase Auth when SUPABASE_URL and a publishable key are set.
+Otherwise the course username SE123, so a machine without those
+variables still opens the page (C4) and pytest never calls the network.
+
+The publishable key is sent only as the Auth ``apikey`` header.
+The service-role key is never read. Tokens stay in an httpOnly cookie.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import certifi
+
+LOGIN_USER = "SE123"
+LOGIN_PASS = "SE123"
+COOKIE = "session"
+COURSE_MAX_AGE = 14 * 24 * 3600
+_USER_CACHE: dict[str, float] = {}
+
+
+def load_dotenv(root: Path) -> None:
+    """Read .env into the environment. Does not override variables already set."""
+    if "pytest" in sys.modules:
+        return
+    path = root / ".env"
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        name = name.strip()
+        value = value.strip().strip('"').strip("'")
+        if name and name not in os.environ:
+            os.environ[name] = value
+
+
+def configured() -> bool:
+    return bool(_url() and _key())
+
+
+def course_token() -> str:
+    secret = os.environ.get("SESSION_SECRET", "").encode() or _process_secret()
+    return hmac.new(secret, b"ok", hashlib.sha256).hexdigest()
+
+
+def sign_in(account: str, password: str) -> tuple[str | None, int, str]:
+    """Return (token, max_age_seconds, error). Error is empty on success."""
+    if not configured():
+        user_ok = secrets.compare_digest(account.strip(), LOGIN_USER)
+        pass_ok = secrets.compare_digest(password, LOGIN_PASS)
+        if user_ok and pass_ok:
+            return course_token(), COURSE_MAX_AGE, ""
+        return None, 0, "Username or password is wrong."
+
+    status, payload = exchange(
+        "POST",
+        "/token?grant_type=password",
+        {"email": account.strip(), "password": password},
+    )
+    token = payload.get("access_token") if isinstance(payload, dict) else None
+    if status == 200 and token:
+        return str(token), int(payload.get("expires_in") or 3600), ""
+    if status == 0:
+        return None, 0, "The account service did not answer. Try again."
+    return None, 0, _plain(payload, "Email or password is wrong.")
+
+
+def sign_up(email: str, password: str) -> tuple[str | None, int, str]:
+    """Return (token or None, max_age, error).
+
+    A 200 with no token means Supabase sent a confirmation email.
+    That is not an error: the message tells the person to check it.
+    """
+    if not configured():
+        return None, 0, "Accounts are not turned on. Use the course sign-in."
+    status, payload = exchange(
+        "POST",
+        "/signup",
+        {"email": email.strip(), "password": password},
+    )
+    if status == 0:
+        return None, 0, "The account service did not answer. Try again."
+    token = _access_token(payload)
+    if status in (200, 201) and token:
+        expires = payload.get("expires_in") if isinstance(payload, dict) else None
+        return token, int(expires or 3600), ""
+    if status in (200, 201):
+        return None, 0, "Check your email to confirm the account, then sign in."
+    return None, 0, _plain(payload, "That email could not be registered.")
+
+
+def signed_in(cookie: str | None) -> bool:
+    if not cookie:
+        return False
+    if not configured():
+        return secrets.compare_digest(cookie, course_token())
+    now = time.monotonic()
+    until = _USER_CACHE.get(cookie)
+    if until is not None and until > now:
+        return True
+    status, payload = exchange("GET", "/user", token=cookie)
+    if status == 200 and isinstance(payload, dict) and payload.get("id"):
+        _USER_CACHE[cookie] = now + 60
+        return True
+    _USER_CACHE.pop(cookie, None)
+    return False
+
+
+def exchange(method: str, path: str, body: dict | None = None, token: str | None = None) -> tuple[int, dict]:
+    """Call Auth. Tests replace this. Returns (0, {}) when the network fails."""
+    url = _url() + "/auth/v1" + path
+    data = None if body is None else json.dumps(body).encode()
+    headers = {"apikey": _key(), "Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    context = ssl.create_default_context(cafile=certifi.where())
+    try:
+        with urllib.request.urlopen(request, timeout=4, context=context) as response:
+            return response.status, _json(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, _json(exc.read())
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 0, {}
+
+
+def _access_token(payload: dict) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("access_token"):
+        return str(payload["access_token"])
+    session = payload.get("session")
+    if isinstance(session, dict) and session.get("access_token"):
+        return str(session["access_token"])
+    return None
+
+
+def _plain(payload: dict, fallback: str) -> str:
+    text = ""
+    if isinstance(payload, dict):
+        text = str(payload.get("error_description") or payload.get("msg") or payload.get("message") or "")
+    lowered = text.lower()
+    if "invalid" in lowered and "credential" in lowered:
+        return "Email or password is wrong."
+    if "not confirmed" in lowered or "confirm" in lowered:
+        return "Confirm that email, then sign in."
+    if "already" in lowered and "registered" in lowered:
+        return "That email already has an account. Sign in."
+    if text and len(text) < 180 and "\n" not in text:
+        return text
+    return fallback
+
+
+def _json(raw: bytes) -> dict:
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw.decode())
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _url() -> str:
+    return os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+
+
+def _key() -> str:
+    return (
+        os.environ.get("SUPABASE_PUBLISHABLE_KEY", "").strip()
+        or os.environ.get("SUPABASE_ANON_KEY", "").strip()
+    )
+
+
+_PROCESS_SECRET = secrets.token_bytes(32)
+
+
+def _process_secret() -> bytes:
+    return _PROCESS_SECRET

@@ -4,9 +4,8 @@
   dashboard JSON. Step 9 is statistics from those weeks. It does not change the price.
 
   Apparel UI (after a run, steps 5–6 only — step 1 never changes):
-  - flowsHtml()     three cards: sales file | CPI | posts → level → units/week
-  - rescoreCurve()  POST /curve when posts slider/paste moves (debounced 200ms)
-  - bindPosts()     must not bubble input to form listener that clears `board`
+  - flowsHtml()     three cards: sales file | CPI units | posts units
+  - nudgeEstimate() POST /curve once with the cached post score; updates units only
   - #try-price      walks price_curve client-side (no fetch)
 -->
 <!DOCTYPE html>
@@ -328,6 +327,30 @@
     .work ol { margin: 8px 0 0; padding-left: 18px; }
     .work li { margin: 8px 0; max-width: 62ch; }
     svg.chart { width: 100%; height: auto; display: block; margin: 8px 0; }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 12px 0;
+    }
+    .stat-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      padding: 12px 14px;
+    }
+    .stat-card .kicker { margin: 0; }
+    .stat-card .value {
+      margin: 2px 0 0;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-card p:last-child { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    .stat-block { margin: 22px 0 0; }
+    .stat-block h3 { margin: 0 0 6px; font-size: 16px; font-weight: 500; letter-spacing: -0.02em; }
+    .stat-block > p { margin: 0 0 8px; max-width: 62ch; }
     .week {
       display: grid;
       grid-template-columns: 148px 1fr 64px 56px;
@@ -443,15 +466,15 @@
         <h2>Which product is this?</h2>
         <p class="ask">Name the product. Use the sample, or bring your own sales.</p>
         <div class="fields">
-          <label>Product code<input name="product_code" placeholder="799" required autocomplete="off" /></label>
+          <label>Product code<input name="product_code" placeholder="89" required autocomplete="off" /></label>
           <label class="file">Sales report
             <input name="sales_file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
             <span class="file-name" id="file-name">Choose a CSV, TSV, or text file</span>
           </label>
           <label>Or paste the table<textarea name="report_text" placeholder="date, product, price, quantity"></textarea></label>
-          <label class="check"><input name="use_sample" type="checkbox" /> Use the sample (women’s top, SKU 799)</label>
+          <label class="check"><input name="use_sample" type="checkbox" /> Use the sample (women’s clothing, SKU 89)</label>
         </div>
-        <p class="hint">The sample fills stock 80, cost 120, 6 weeks, a market price of 250, and a 15% sales fall. Leave the paste box empty.</p>
+        <p class="hint">The sample fills stock 6, cost 100, 6 weeks, a market price of 240, and a 15% sales fall. Leave the paste box empty.</p>
       </section>
 
       <section class="step" data-step="stock" hidden>
@@ -494,28 +517,28 @@
       <section class="step" data-step="price" data-read="true" hidden>
         <p class="kicker">6 of 9 · Price</p>
         <h2>What to charge now</h2>
-        <p class="ask">The figure is week 1. Under it is the plan, and how that plan compares with keeping last week's price.</p>
+        <p class="ask">The big number is week 1. Under it is the plan for the weeks left, and what you make if you keep last week's price.</p>
         <div id="price-body"></div>
       </section>
 
       <section class="step" data-step="cover" data-read="true" hidden>
         <p class="kicker">7 of 9 · Stock</p>
         <h2>How long the stock lasts</h2>
-        <p class="ask">Cover is the stock you typed, divided by next week’s forecast. The working is on this step.</p>
+        <p class="ask">How many weeks this stock lasts at next week’s rate.</p>
         <div id="cover-body"></div>
       </section>
 
       <section class="step" data-step="trust" data-read="true" hidden>
         <p class="kicker">8 of 9 · Trust</p>
-        <h2>Can you trust the file?</h2>
-        <p class="ask">Two checks: how wrong last week’s forecast was, and how many rows were dropped. The dropped invoices and factor scores are listed under Show working.</p>
+        <h2>Check the file</h2>
+        <p class="ask">How far off last week was, and how many rows were left out. The list is under Show working.</p>
         <div id="trust-body"></div>
       </section>
 
       <section class="step" data-step="stats" data-read="true" hidden>
         <p class="kicker">9 of 9 · Statistics</p>
-        <h2>Optional detail</h2>
-        <p class="ask">Extra sums from the same weeks. They do not change the charge.</p>
+        <h2>What the weeks say</h2>
+        <p class="ask">Whether these weeks can check your percent, how far off the average was, and what shows up next week. None of this changes the charge.</p>
         <div id="stats-body"></div>
       </section>
 
@@ -528,7 +551,7 @@
   </main>
   <dialog class="help" id="help-dialog" aria-labelledby="help-title">
     <div class="help-body">
-      <h2 id="help-title">How to move through this</h2>
+      <h2 id="help-title">How to use this</h2>
       <p>Back and Continue move one step. The names along the top jump to a step you have already reached. Sales through Stats open after you get a price. Nothing here is sent to a till.</p>
       <h3>This step</h3>
       <p id="help-now"></p>
@@ -546,20 +569,17 @@
     const fileName = document.querySelector("#file-name");
     const runError = document.querySelector("#run-error");
     const names = { hold: "Hold", mark_down: "Mark down", raise: "Raise", match_market: "Match market", season: "Weeks-left plan" };
-    // Same word lists as _POSITIVE / _NEGATIVE in app/apparel.py (tests/test_page.py checks they match).
-    const POSITIVE_WORDS = ["love", "loved", "great", "good", "beautiful", "perfect", "buy", "best", "amazing"];
-    const NEGATIVE_WORDS = ["hate", "hated", "bad", "disappointing", "disappointed", "worst", "ugly", "awful", "return"];
     const labels = ["Product", "Stock", "Market", "Sales", "Forecast", "Price", "Cover", "Trust", "Stats"];
     const helpSteps = [
-      "Name the product. Tick the sample to fill a women’s top, or choose your own file, or paste a table. Leave the paste box empty when you use the sample.",
-      "Stock is how many you hold. Unit cost is what one costs you. Weeks is how soon unsold stock should be gone. The plan covers those weeks.",
-      "Market price is a price you can see now. The percent is how far you think sales fall if your price rises 10%. The charge uses that percent. Continue on this step gets the price.",
-      "Each bar is one week from the file. Latest is the last week. This chart does not set the charge.",
-      "The figure is units you can expect next week, from your last four weeks. Apparel prices and posts can nudge that figure. They are units, not a shelf price.",
-      "The large figure is week 1 of the plan for the weeks left. Under it is the plan, and how that plan compares with keeping last week’s price. The sliders move the chart only. The charge stays.",
-      "Cover is the stock you typed, divided by next week’s units. It says whether the stock looks short or long. It does not change the charge.",
-      "This step says how far off last week’s guess was, and how many rows were left out. The invoices and the extra checks are under Show working.",
-      "These are extra sums from the same weeks. They do not change the charge.",
+      "Name the product. Tick the sample for women’s clothing SKU 89, or use your own file, or paste a table. Leave the paste box empty if you use the sample.",
+      "How many you have, what one costs you, and how many weeks until unsold stock should be gone.",
+      "A price you can see now, and how far you think sales fall if your price rises 10%. The charge uses that percent. Continue here gets the price.",
+      "Each bar is one week from the file. The last bar is the latest week. This chart does not set the charge.",
+      "How many you can expect next week, from your last four weeks. Apparel prices and posts can nudge that figure. They are units, not a shelf price.",
+      "The large figure is week 1 of the plan for the weeks left. Under it is the plan, set against keeping last week’s price. The chart does not change the charge.",
+      "How many weeks the stock lasts at next week’s rate. It does not change the charge.",
+      "How far off last week’s guess was, and how many rows were left out. The list is under Show working.",
+      "Whether these weeks can check your percent, how far off the average was, and what shows up next week. None of this changes the charge.",
     ];
     const helpBrief = [
       "Name the product, or use the sample.",
@@ -567,10 +587,10 @@
       "The price you can see, and the sales-fall percent. Continue gets the price.",
       "The weeks in the file. This does not set the charge.",
       "Units next week. Apparel prices and posts are not a shelf price.",
-      "Week 1 of the plan. The sliders do not change the charge.",
+      "Week 1 of the plan. The chart does not change the charge.",
       "How long the stock lasts. It does not change the charge.",
       "The miss and the dropped rows. The list is under Show working.",
-      "Extra sums. They do not change the charge.",
+      "What the weeks say. It does not change the charge.",
     ];
     const helpButton = document.querySelector("#help");
     const helpDialog = document.querySelector("#help-dialog");
@@ -619,27 +639,21 @@
 
     form.use_sample.addEventListener("change", () => {
       if (!form.use_sample.checked) return;
-      form.product_code.value = "799";
-      form.stock_on_hand.value = "80";
-      form.unit_cost.value = "120";
+      form.product_code.value = "89";
+      form.stock_on_hand.value = "6";
+      form.unit_cost.value = "100";
       form.weeks_until_value_loss.value = "6";
-      form.competitor_price.value = "250";
+      form.competitor_price.value = "240";
       form.sales_drop_percent.value = "15";
       form.stated_price.value = "";
       form.report_text.value = "";
     });
 
-    // Debounce POST /curve while dragging the posts slider.
-    let curveTimer = null;
-    let postHits = 0;
-    // Last POST /curve answer. Only the what-if chart reads it; board keeps the run.
-    let whatIf = null;
     let curveTicket = 0;
 
     form.addEventListener("input", (event) => {
-      // Sliders/paste on the price step must not wipe the finished run.
       const id = event.target && event.target.id;
-      if (id === "try-price" || id === "post-score" || id === "post-paste") return;
+      if (id === "try-price") return;
       if (!board) return;
       board = null;
       runError.hidden = true;
@@ -732,11 +746,11 @@
 
     function tryText(point, suggestedPrice) {
       if (!point) return "";
-      if (Math.abs(Number(point.price) - Number(suggestedPrice)) < 0.005) return "This is the suggested price.";
+      if (Math.abs(Number(point.price) - Number(suggestedPrice)) < 0.005) return "This matches the charge above.";
       const line = point.below_cost
         ? `At ${money(point.price)} you lose money on every unit you sell.`
         : `At ${money(point.price)}, about ${unitsPhrase(point.sellable)} sell before the stock goes off, ${leftClause(point)}, and ${moneyClause(point)}.`;
-      return `${line} The suggested price stays ${money(suggestedPrice)}.`;
+      return `${line} The charge above stays ${money(suggestedPrice)}.`;
     }
 
     function responseChart(curve, suggestedPrice, activePrice, label) {
@@ -818,26 +832,22 @@
       return ((clamped - 0.8) / 0.4) * 100;
     }
 
-    // view: a POST /curve answer for the what-if chart; omitted means the run itself.
-    function flowsHtml(view) {
+    // view is unused now. The cards read the run, after the units nudge.
+    function flowsHtml() {
       if (!board || board.forecast_base == null) return "";
-      const data = view || board;
       const base = board.forecast_base;
-      const units = data.forecast_units;
-      const level = data.demand_level;
-      const score = Number(data.sentiment_score) || 0;
-      const postsSub = view
-        ? `What-if, as ${num(view.hits)} posts`
-        : board.sentiment_posts ? `${board.sentiment_posts} cached` : "None cached";
+      const units = board.forecast_units;
+      const level = board.demand_level;
       const cpiUnits = board.units_from_cpi;
-      const cpiStrong = cpiUnits == null ? "—" : `${Number(cpiUnits) >= 0 ? "+" : "−"}${num(Math.abs(Number(cpiUnits)))}`;
+      const postUnits = board.units_from_posts;
+      const signedUnits = (value) => value == null ? "—" : `${Number(value) >= 0 ? "+" : "−"}${num(Math.abs(Number(value)))}`;
       const pos = levelBarPosition(level);
       return `<div class="flows" aria-label="Three demand inputs">
         <div class="flow-card"><span class="name">1 · Your recent sales</span><strong>${num(base)}</strong>units, four-week mean</div>
-        <div class="flow-card"><span class="name">2 · Apparel prices</span><strong>${cpiStrong}</strong>units, not a shelf price</div>
-        <div class="flow-card"><span class="name">3 · Posts</span><strong>${score >= 0 ? "+" : ""}${score.toFixed(2)}</strong>${postsSub}</div>
-        <div class="flow-merge">Level <strong>${Number(level).toFixed(4)}</strong> → <strong>${num(units)}</strong> units/week drives this chart
-          <div class="level-bar" title="Demand level 0.8–1.2"><span style="left:${pos.toFixed(1)}%"></span></div>
+        <div class="flow-card"><span class="name">2 · Apparel prices</span><strong>${signedUnits(cpiUnits)}</strong>units, not a shelf price</div>
+        <div class="flow-card"><span class="name">3 · Posts</span><strong>${signedUnits(postUnits)}</strong>units, not a shelf price</div>
+        <div class="flow-merge"><strong>${num(units)}</strong> units next week
+          <div class="level-bar" title="How far the units moved from your four-week mean"><span style="left:${pos.toFixed(1)}%"></span></div>
         </div>
       </div>`;
     }
@@ -848,7 +858,7 @@
       const atPrice = point
         ? ` At ${money(point.price)}, demand is about ${unitsPhrase(point.demand)} and ${moneyClause(point)}.`
         : "";
-      el.textContent = `This curve uses ${num(forecastUnits)} units/week after all three flows.${atPrice}`;
+      el.textContent = `This chart uses ${num(forecastUnits)} units for next week.${atPrice}`;
     }
 
     function apparelIndexLine() {
@@ -865,8 +875,8 @@
       const units = board.forecast_units;
       const level = board.demand_level;
       if (base == null || units == null) return "";
-      if (level == null || Math.abs(Number(level) - 1) < 0.0001) return `Shop's last four weeks: ${num(base)} units.`;
-      return `Shop's last four weeks: ${num(base)}. After apparel index and posts: ${num(units)} (level ${Number(level).toFixed(4)}).`;
+      if (level == null || Math.abs(Number(level) - 1) < 0.0001) return `Your last four weeks: ${num(base)} units.`;
+      return `Your last four weeks were ${num(base)}. With apparel prices and posts, next week is ${num(units)}.`;
     }
 
     function insightsHtml() {
@@ -897,16 +907,16 @@
       const shrunk = Number(board.sentiment_score) || 0;
       let bridge = "";
       if (shop != null && cpi != null && posts != null) {
-        bridge = `Bridge: shop ${num(shop)} → + CPI ${cpi >= 0 ? "+" : ""}${num(cpi)} → + posts ${posts >= 0 ? "+" : ""}${num(posts)} = <strong>${num(units)}</strong> units for pricing.`;
+        bridge = `Your last four weeks ${num(shop)}, apparel prices ${cpi >= 0 ? "+" : ""}${num(cpi)}, posts ${posts >= 0 ? "+" : ""}${num(posts)}. That is <strong>${num(units)}</strong> units.`;
       } else {
         bridge = escapeHtml(forecastLevelLine());
       }
       const postBit = hits
-        ? `Posts: raw ${raw >= 0 ? "+" : ""}${raw.toFixed(2)}, ${hits} hits → shrunk ${shrunk >= 0 ? "+" : ""}${shrunk.toFixed(3)}. `
-        : "Posts: none cached for this run, so they add nothing here. (The what-if slider on the Price step counts a score as 20 posts.) ";
+        ? `Cached posts scored ${raw >= 0 ? "+" : ""}${raw.toFixed(2)} from ${hits} posts. After shrinking, that is ${shrunk >= 0 ? "+" : ""}${shrunk.toFixed(3)}. `
+        : "Posts added no units on this run. ";
       return `<div class="desk-callout" id="forecast-bridge">
-        <strong>News on top of the four-week mean.</strong> ${bridge}
-        <p style="margin:8px 0 0">${postBit}Tweet lift coefficient β = ${beta.toFixed(3)} (<strong>${escapeHtml(status)}</strong>).</p>
+        <strong>On top of your four-week mean.</strong> ${bridge}
+        <p style="margin:8px 0 0">${postBit}The posts coefficient is ${beta.toFixed(3)} (${escapeHtml(status)}).</p>
       </div>`;
     }
 
@@ -941,14 +951,71 @@
       </div>`;
     }
 
-    function signedScore(value) {
-      const n = Number(value) || 0;
-      return `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(1)}`;
+    function whatIfHtml() {
+      if (!(board.price_curve || []).length) return "";
+      return `<section class="whatif" id="whatif" aria-label="What-if chart">
+        <p class="kicker">What-if · moves this chart only. The charge above stays.</p>
+        <div id="whatif-chart"></div>
+      </section>`;
     }
 
-    function runPostScore() {
-      const raw = board.sentiment_raw != null ? Number(board.sentiment_raw) : Number(board.sentiment_score);
-      return Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
+    function fillWhatIf(keepIndex) {
+      const host = document.querySelector("#whatif-chart");
+      if (!host) return;
+      const curve = board.price_curve || [];
+      const suggested = nearest(curve, board.suggested_price);
+      if (!curve.length || !suggested) {
+        host.innerHTML = "";
+        return;
+      }
+      const start = keepIndex != null
+        ? Math.max(0, Math.min(keepIndex, curve.length - 1))
+        : curve.indexOf(suggested);
+      host.innerHTML = `
+        ${flowsHtml()}
+        <p class="chart-caption" id="chart-caption"></p><div id="response-chart"></div>
+        <p class="quiet">The line is profit. The bars are units left. The dashed line is the charge above.</p>
+        <label class="try" for="try-price">Try another price <span id="try-now"></span>
+          <input id="try-price" type="range" min="0" max="${curve.length - 1}" step="1" value="${start}" aria-describedby="decision" />
+        </label>
+        <p id="try-readout"></p>`;
+      bindSlider(curve, suggested, board.forecast_units);
+    }
+
+    async function nudgeEstimate() {
+      if (!board || board.forecast_base == null) return;
+      const ticket = ++curveTicket;
+      const sentiment = Number(board.sentiment_raw);
+      const response = await fetch("/curve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          forecast_base: board.forecast_base,
+          current_price: board.current_price,
+          sales_drop_percent: board.sales_drop_percent,
+          stock_on_hand: board.stock_on_hand,
+          unit_cost: board.unit_cost,
+          weeks_until_value_loss: board.weeks_until_value_loss,
+          industry_move: board.apparel_move || 0,
+          sentiment: Number.isFinite(sentiment) ? sentiment : 0,
+          sentiment_hits: Number(board.sentiment_hits) || 0,
+          beta: board.beta != null ? board.beta : 0.05,
+          beta_status: board.beta_status || "prior",
+          suggested_price: board.suggested_price,
+          competitor_price: board.competitor_price,
+        }),
+      });
+      if (!response.ok || ticket !== curveTicket) return;
+      const data = await response.json();
+      if (!data || data.errors || ticket !== curveTicket) return;
+      const charge = board.suggested_price;
+      if (data.forecast_units != null) board.forecast_units = data.forecast_units;
+      if (data.units_from_cpi != null) board.units_from_cpi = data.units_from_cpi;
+      if (data.units_from_posts != null) board.units_from_posts = data.units_from_posts;
+      if (data.demand_level != null) board.demand_level = data.demand_level;
+      if (data.price_curve) board.price_curve = data.price_curve;
+      board.suggested_price = charge;
+      fillResults();
     }
 
     function bridgeStripHtml() {
@@ -959,11 +1026,11 @@
       const beta = board.beta != null ? Number(board.beta) : 0.05;
       const hits = Number(board.sentiment_hits) || 0;
       const parts = [`your four-week mean ${num(base)}`];
-      if (board.units_from_cpi != null) parts.push(`apparel CPI ${signed(board.units_from_cpi)}`);
+      if (board.units_from_cpi != null) parts.push(`apparel prices ${signed(board.units_from_cpi)} units`);
       if (board.units_from_posts != null) {
-        parts.push(`posts ${signed(board.units_from_posts)} (${hits ? `${hits} hits` : "none cached"}, β ${beta.toFixed(3)} ${escapeHtml(board.beta_status || "prior")})`);
+        parts.push(`posts ${signed(board.units_from_posts)} units (${hits ? `${hits} posts` : "no posts saved"}, β ${beta.toFixed(3)} ${escapeHtml(board.beta_status || "prior")})`);
       }
-      return `<p class="strip" id="forecast-strip">Priced on ${num(units)} units/week: ${parts.join(" · ")}.</p>`;
+      return `<p class="strip" id="forecast-strip">Next week is ${unitsPhrase(units)}. From ${parts.join(", ")}.</p>`;
     }
 
     function heroHtml(decision) {
@@ -979,152 +1046,6 @@
         ${bridgeStripHtml()}
         ${moved.map((note) => `<p class="quiet">${escapeHtml(note)}</p>`).join("")}
       </div>`;
-    }
-
-    function whatIfHtml() {
-      if (!(board.price_curve || []).length) return "";
-      const raw = runPostScore();
-      return `<section class="whatif" id="whatif" aria-label="What-if chart">
-        <p class="kicker">What-if · moves this chart only. The charge above stays.</p>
-        <div id="whatif-chart"></div>
-        <label class="try" for="post-score">Post mood (−1 to +1) <span id="post-now">${signedScore(raw)}</span>
-          <input id="post-score" type="range" min="-1" max="1" step="0.1" value="${raw}" />
-        </label>
-        <label class="try" for="post-paste">Or paste a few posts to score on this page
-          <input id="post-paste" type="text" placeholder="Optional lines, scored on this page only" />
-        </label>
-        <p class="quiet" id="whatif-note"></p>
-      </section>`;
-    }
-
-    function whatIfNote() {
-      if (!whatIf) {
-        const hits = Number(board.sentiment_hits) || 0;
-        return hits
-          ? `Starts at the cached post mood (${hits} hits).`
-          : "No posts are cached for this run. A what-if score counts as 20 posts, which gives it half weight.";
-      }
-      return `What-if: post mood ${signedScore(whatIf.raw)} counted as ${num(whatIf.hits)} posts gives ${num(whatIf.forecast_units)} units/week (the run used ${num(board.forecast_units)}). The charge above did not change.<button type="button" class="linkish" id="whatif-reset">Back to the run</button>`;
-    }
-
-    function fillWhatIf(keepIndex) {
-      const host = document.querySelector("#whatif-chart");
-      if (!host) return;
-      const view = whatIf || board;
-      const curve = view.price_curve || [];
-      const suggested = nearest(curve, board.suggested_price);
-      if (!curve.length || !suggested) {
-        host.innerHTML = "";
-        return;
-      }
-      const start = keepIndex != null
-        ? Math.max(0, Math.min(keepIndex, curve.length - 1))
-        : curve.indexOf(suggested);
-      host.innerHTML = `
-        ${flowsHtml(whatIf)}
-        <p class="chart-caption" id="chart-caption"></p><div id="response-chart"></div>
-        <p class="quiet">Profit line · units left (bars). Dashed line = the charge above.</p>
-        <label class="try" for="try-price">Try another price <span id="try-now"></span>
-          <input id="try-price" type="range" min="0" max="${curve.length - 1}" step="1" value="${start}" aria-describedby="decision" />
-        </label>
-        <p id="try-readout"></p>`;
-      bindSlider(curve, suggested, view.forecast_units);
-      const note = document.querySelector("#whatif-note");
-      if (note) note.innerHTML = whatIfNote();
-      const reset = document.querySelector("#whatif-reset");
-      if (reset) reset.addEventListener("click", resetWhatIf);
-    }
-
-    function resetWhatIf() {
-      clearTimeout(curveTimer);
-      curveTicket += 1;
-      whatIf = null;
-      postHits = Number(board.sentiment_hits) || 0;
-      const raw = runPostScore();
-      const scoreInput = document.querySelector("#post-score");
-      const pasteInput = document.querySelector("#post-paste");
-      const now = document.querySelector("#post-now");
-      if (scoreInput) scoreInput.value = String(raw);
-      if (pasteInput) pasteInput.value = "";
-      if (now) now.textContent = signedScore(raw);
-      fillWhatIf();
-    }
-
-    // Server recomputes forecast_units and price_curve for the what-if chart only.
-    async function rescoreCurve(sentiment, hits) {
-      if (!board || board.forecast_base == null) return;
-      const priceInput = document.querySelector("#try-price");
-      const keepIndex = priceInput ? Number(priceInput.value) : null;
-      const useHits = hits != null ? hits : (postHits || Number(board.sentiment_hits) || 20);
-      const ticket = ++curveTicket;
-      const payload = {
-        forecast_base: board.forecast_base,
-        current_price: board.current_price,
-        sales_drop_percent: board.sales_drop_percent,
-        stock_on_hand: board.stock_on_hand,
-        unit_cost: board.unit_cost,
-        weeks_until_value_loss: board.weeks_until_value_loss,
-        industry_move: board.apparel_move || 0,
-        sentiment,
-        sentiment_hits: useHits,
-        beta: board.beta != null ? board.beta : 0.05,
-        beta_status: board.beta_status || "prior",
-        suggested_price: board.suggested_price,
-        competitor_price: board.competitor_price,
-      };
-      const response = await fetch("/curve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!response.ok || ticket !== curveTicket) return;
-      const data = await response.json();
-      if (data.errors || ticket !== curveTicket) return;
-      whatIf = { ...data, raw: sentiment, hits: useHits };
-      fillWhatIf(keepIndex);
-    }
-
-    function bindPosts() {
-      const scoreInput = document.querySelector("#post-score");
-      const pasteInput = document.querySelector("#post-paste");
-      const pos = new Set(POSITIVE_WORDS);
-      const neg = new Set(NEGATIVE_WORDS);
-      const showScore = (value) => {
-        const now = document.querySelector("#post-now");
-        if (now) now.textContent = signedScore(value);
-      };
-      const bump = (value, hits) => {
-        clearTimeout(curveTimer);
-        curveTimer = setTimeout(() => rescoreCurve(value, hits), 200);
-      };
-      if (scoreInput) {
-        scoreInput.addEventListener("input", (event) => {
-          event.stopPropagation();
-          const value = Number(scoreInput.value);
-          showScore(value);
-          bump(value);
-        });
-      }
-      if (pasteInput) {
-        pasteInput.addEventListener("input", (event) => {
-          event.stopPropagation();
-          const text = pasteInput.value.trim();
-          if (!text) {
-            resetWhatIf();
-            return;
-          }
-          const words = text.toLowerCase().match(/[a-z]+/g) || [];
-          let hp = 0;
-          let hn = 0;
-          words.forEach((w) => { if (pos.has(w)) hp += 1; else if (neg.has(w)) hn += 1; });
-          const hits = hp + hn;
-          postHits = hits;
-          const score = hits ? Math.max(-1, Math.min(1, (hp - hn) / hits)) : 0;
-          if (scoreInput) scoreInput.value = String(score.toFixed(1));
-          showScore(score);
-          bump(score, hits);
-        });
-      }
     }
 
     function fillPrice() {
@@ -1144,7 +1065,7 @@
         ${whatIfHtml()}
         ${workingHtml(`
         ${insightsHtml()}
-        <p class="kicker">Single-week rules (reference—not the charge)</p>
+        <p class="kicker">Other one-week prices. They are not the charge.</p>
         <table>
           <thead><tr><th>Choice</th><th class="num">Price</th><th class="num">Demand</th><th class="num">Profit</th></tr></thead>
           <tbody>${options}</tbody>
@@ -1155,7 +1076,6 @@
         ${workHtml(book.season)}
         ${workHtml(book.backtest)}`)}`;
       fillWhatIf();
-      bindPosts();
     }
 
     function paint() {
@@ -1255,55 +1175,6 @@
       }
       return out;
     }
-    function logLog(prices, qty) {
-      const pairs = prices.map((p, i) => [p, qty[i]]).filter(([p, q]) => p > 0 && q > 0);
-      const distinct = new Set(pairs.map(([p]) => p.toFixed(2)));
-      if (pairs.length < 4 || distinct.size < 3) {
-        return { note: "Need several weeks with different prices to fit log units on log price." };
-      }
-      const xs = pairs.map(([p]) => Math.log(p));
-      const ys = pairs.map(([, q]) => Math.log(q));
-      const n = xs.length;
-      const mx = mean(xs), my = mean(ys);
-      const sxx = xs.reduce((a, x) => a + (x - mx) ** 2, 0);
-      if (sxx < 1e-12) return { note: "Price does not move, so a slope has no standard error." };
-      const slope = xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / sxx;
-      const intercept = my - slope * mx;
-      const sse = ys.reduce((a, y, i) => a + (y - (intercept + slope * xs[i])) ** 2, 0);
-      const sst = ys.reduce((a, y) => a + (y - my) ** 2, 0);
-      const se = n > 2 ? Math.sqrt(sse / (n - 2) / sxx) : null;
-      const r2 = sst < 1e-12 ? null : 1 - sse / sst;
-      const implied = (1 - (1.1 ** slope)) * 100;
-      return {
-        slope, se, r2, implied,
-        note: `log(units) = a + b log(price). b = ${slope.toFixed(3)}${se != null ? ` (SE ${se.toFixed(3)})` : ""}. A 10% higher price would change units by about ${implied.toFixed(1)}% if that slope held. This does not change the suggested price.`
-      };
-    }
-    function describeRow(xs) {
-      const m = mean(xs), s = sd(xs);
-      const cv = m && s != null ? s / Math.abs(m) : null;
-      return `<tr>
-        <td class="num">${xs.length}</td>
-        <td class="num">${num(m)}</td>
-        <td class="num">${num(median(xs))}</td>
-        <td class="num">${num(s)}</td>
-        <td class="num">${xs.length ? num(Math.min(...xs)) : "—"}</td>
-        <td class="num">${xs.length ? num(Math.max(...xs)) : "—"}</td>
-        <td class="num">${num(cv)}</td>
-      </tr>`;
-    }
-    function weekBars(history) {
-      const width = 640, height = 140, pad = 28;
-      const ys = history.map((w) => Number(w.quantity) || 0);
-      const maxY = Math.max(...ys, 1);
-      const barW = Math.max(2, (width - pad * 2) / history.length * 0.7);
-      const rects = history.map((w, i) => {
-        const h = (Number(w.quantity) / maxY) * (height - pad * 2);
-        const x = pad + i * ((width - pad * 2) / history.length);
-        return `<rect x="${x.toFixed(1)}" y="${(height - pad - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(h, 0).toFixed(1)}" fill="#141414"></rect>`;
-      }).join("");
-      return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Weekly units">${rects}</svg>`;
-    }
     function scatter(history) {
       const width = 640, height = 220, pad = 36;
       const xs = history.map((w) => Number(w.avg_price));
@@ -1322,6 +1193,109 @@
         <text x="${width - pad}" y="${height - 8}" fill="#6b6b6b" font-size="12" text-anchor="end">${num(maxX)} price</text>
       </svg>`;
     }
+    function card(kicker, value, note) {
+      return `<div class="stat-card"><p class="kicker">${kicker}</p><p class="value">${value}</p>${note ? `<p>${note}</p>` : ""}</div>`;
+    }
+
+    function linkSentence(r, rho) {
+      if (r == null && rho == null) return "Units barely changed from week to week, so there is no link with price to measure.";
+      if (r == null) return `The rank link between price and units is ${num(rho)}. A straight-line link could not be measured.`;
+      if (rho == null) return `The straight-line link between price and units is ${num(r)}.`;
+      if (Math.abs(r - rho) > 0.25) {
+        return `The straight-line link is ${num(r)} and the rank link is ${num(rho)}. They disagree, so a few weeks are doing most of the work.`;
+      }
+      if (Math.abs(r) < 0.2 && Math.abs(rho) < 0.2) {
+        return `Price and units barely move together. Straight line ${num(r)}, ranks ${num(rho)}.`;
+      }
+      const way = r < 0 ? "higher prices line up with fewer units" : "higher prices line up with more units";
+      return `On these weeks, ${way}. Straight line ${num(r)}, ranks ${num(rho)}.`;
+    }
+
+    function typedBesideWeeks() {
+      const from = (board.workbook || {}).from_your_weeks;
+      const typed = board.sales_drop_percent;
+      if (!from) return "";
+      const implied = from.implied_drop_percent;
+      let fit = "";
+      if (from.usable && from.r_squared != null) {
+        fit = ` That line accounts for ${num(Number(from.r_squared) * 100)}% of the moves in units.`;
+      }
+      const note = from.note || "";
+      return `
+        <div class="stat-grid">
+          ${card("You typed", typed == null ? "—" : `${num(typed)}%`, "Sales fall if the price rises 10%.")}
+          ${card("The weeks", implied == null ? "—" : `${num(implied)}%`, implied == null ? "No percent to read from these weeks." : "What a 10% price rise lines up with here.")}
+        </div>
+        <p>${escapeHtml(note)}${fit} The charge uses the percent you typed.</p>`;
+    }
+
+    function holdoutBlock(qty) {
+      const n = qty.length;
+      const m = mean(qty);
+      const med = median(qty);
+      const s = sd(qty);
+      const last = qty[n - 1];
+      const guess = n >= 5 ? mean(qty.slice(-5, -1)) : null;
+      const off = guess == null ? null : Math.abs(guess - last);
+      const cards = guess == null
+        ? card("Last week sold", num(last), "Five weeks are needed before the average can be tested.")
+        : `${card("The average said", num(guess), "Mean of the four weeks before last.")}
+          ${card("Last week sold", num(last), "")}
+          ${card("Off by", `${num(off)} ${Math.abs(off - 1) < 0.05 ? "unit" : "units"}`, board.mape == null ? "" : `${num(board.mape)}% of what sold.`)}`;
+      const bits = [];
+      if (m != null && med != null && Math.abs(m - med) > Math.max(0.05, Math.abs(m) * 0.15)) {
+        bits.push(`Across the ${n} weeks the average is ${num(m)} and the middle week is ${num(med)}, so a few weeks pull the average.`);
+      } else if (m != null) {
+        bits.push(`Across the ${n} weeks the average is ${num(m)}.`);
+      }
+      if (s != null) bits.push(`A typical week sits ${num(s)} units off that average.`);
+      const df = n - 1;
+      const tcrit = df > 30 ? 1.96 : T095[df];
+      const half = s != null && tcrit ? tcrit * s / Math.sqrt(n) : null;
+      if (half != null && m != null) {
+        bits.push(`A rough band on the average is ${num(m - half)} to ${num(m + half)}. The weeks sit next to each other, so treat the band as a sketch.`);
+      }
+      return `<div class="stat-grid">${cards}</div><p>${bits.join(" ")}</p>`;
+    }
+
+    function gapSentence(gap) {
+      if (gap == null) return "There are not enough weeks to split a busy fifth from a quiet fifth.";
+      if (Math.abs(Number(gap)) < 0.05) return "The busiest fifth and the quietest fifth were followed by the same units.";
+      const way = Number(gap) > 0 ? "more" : "fewer";
+      return `The busiest fifth was followed by ${num(Math.abs(gap))} ${way} units than the quietest fifth.`;
+    }
+
+    function factorSentence(row) {
+      const link = row.rank_ic == null ? "" : ` Rank link ${num(row.rank_ic)}.`;
+      let size = gapSentence(row.q5_q1);
+      if (row.icir != null && row.q5_q1 != null && Math.abs(Number(row.q5_q1)) < 0.05 && Math.abs(Number(row.icir)) >= 1) {
+        size += ` The link holds still from window to window (steadiness ${num(row.icir)}).`;
+      }
+      return `<p><strong>${escapeHtml(row.name)}.</strong>${link} ${size}</p>`;
+    }
+
+    function replayLine() {
+      const replay = board.backtest || {};
+      if (!replay.usable) return replay.note ? `<p>${escapeHtml(replay.note)}</p>` : "";
+      return `<p>${num(replay.steps)} past weeks, scored with the percent you typed. The rule totals ${money(replay.rule_profit)}. Keeping that week's price totals ${money(replay.hold_profit)}. Both totals use that percent.</p>`;
+    }
+
+    function nextWeekBlock(typical) {
+      const report = (board.workbook || {}).factors;
+      if (!report) return replayLine();
+      if (!report.usable) return `<p>${escapeHtml(report.note || "")}</p>${replayLine()}`;
+      const paras = (report.factors || []).map(factorSentence).join("");
+      const gaps = (report.factors || []).map((row) => row.q5_q1).filter((value) => value != null).map(Number);
+      let close = "";
+      if (gaps.length && typical != null) {
+        const biggest = Math.max(...gaps.map((value) => Math.abs(value)));
+        close = biggest <= typical * 1.25
+          ? `<p>The largest of those gaps is ${num(biggest)} units, about the same size as an ordinary week-to-week move of ${num(typical)} units.</p>`
+          : `<p>The largest of those gaps is ${num(biggest)} units. An ordinary week moves by ${num(typical)} units.</p>`;
+      }
+      return `${paras}${close}${replayLine()}`;
+    }
+
     function fillStats() {
       const history = board.history || [];
       const host = document.querySelector("#stats-body");
@@ -1332,31 +1306,25 @@
       }
       const qty = history.map((w) => Number(w.quantity) || 0);
       const prices = history.map((w) => Number(w.avg_price) || 0);
-      const fit = logLog(prices, qty);
-      const n = qty.length;
-      const m = mean(qty);
-      const s = sd(qty);
-      const df = n - 1;
-      const tcrit = df > 30 ? 1.96 : T095[df];
-      const half = s != null && tcrit ? tcrit * s / Math.sqrt(n) : null;
-      const desk = (board.workbook || {}).desk;
+      const from = (board.workbook || {}).from_your_weeks || {};
+      const link = from.usable
+        ? `<p>${escapeHtml(linkSentence(pearson(prices, qty), pearson(ranks(prices), ranks(qty))))}</p>`
+        : "";
       host.innerHTML = `
-        <p class="quiet">These figures use the same Monday weeks as the price. They do not pick the charge.</p>
-        ${weekBars(history)}
-        <p class="kicker">Weekly units and price</p>
-        <table>
-          <thead><tr><th></th><th class="num">n</th><th class="num">Mean</th><th class="num">Median</th><th class="num">SD</th><th class="num">Min</th><th class="num">Max</th><th class="num">CV</th></tr></thead>
-          <tbody>
-            <tr><td>Units</td>${describeRow(qty).replace("<tr>", "").replace("</tr>", "")}</tr>
-            <tr><td>Price</td>${describeRow(prices).replace("<tr>", "").replace("</tr>", "")}</tr>
-          </tbody>
-        </table>
-        <p>Pearson ${num(pearson(prices, qty))}. Spearman ${num(pearson(ranks(prices), ranks(qty)))}.</p>
-        ${scatter(history)}
-        <p>${escapeHtml(fit.note || "")}</p>
-        <p>Mean of the four weeks before last ${n >= 5 ? num(mean(qty.slice(-5, -1))) : "needs five weeks"}; last week ${num(qty[qty.length - 1])}; miss ${board.mape == null ? "—" : num(board.mape) + "%"}.</p>
-        <p>${half != null ? `Sketch 95% interval on mean weekly units: ${num(m - half)} to ${num(m + half)} around ${num(m)} (t = ${num(tcrit)}, df = ${df}). Weeks in a row are not independent draws.` : ""}</p>
-        ${workHtml(desk)}`;
+        <div class="stat-block">
+          <h3>Your percent, on these weeks</h3>
+          ${typedBesideWeeks()}
+          ${link}
+          ${scatter(history)}
+        </div>
+        <div class="stat-block">
+          <h3>The average, tested on last week</h3>
+          ${holdoutBlock(qty)}
+        </div>
+        <div class="stat-block">
+          <h3>What shows up the next week</h3>
+          ${nextWeekBlock(sd(qty))}
+        </div>`;
     }
 
     function fillResults() {
@@ -1372,7 +1340,7 @@
       document.querySelector("#forecast-body").innerHTML = `
         <p class="figure">${num(board.forecast_units)}</p>
         <p>Units next week.</p>
-        ${bridgeStripHtml().replace("Priced on", "Built from").replace('id="forecast-strip"', "")}
+        ${bridgeStripHtml().replace('id="forecast-strip"', "")}
         ${weak ? `<p class="caution">Last week that average missed by ${num(board.mape)}%. Treat this figure as rough.</p>` : ""}
         ${workingHtml(`${flowsHtml()}
         ${forecastBridgeHtml()}
@@ -1383,7 +1351,7 @@
       const alert = board.inventory_alert || "review";
       document.querySelector("#cover-body").innerHTML = `
         <p class="figure">${num(board.weeks_of_cover)}</p>
-        <p>Weeks of cover. The stock call is <strong>${escapeHtml(alert)}</strong>.</p>
+        <p>Weeks this stock would last. The call is <strong>${escapeHtml(alert)}</strong>.</p>
         ${workingHtml(`<p>${escapeHtml(board.inventory_reason || "")}</p>${workHtml(book.cover)}`)}`;
       const problems = [...(board.warnings || []), ...(board.dropped || [])];
       const droppedCount = Number(board.dropped_rows) || 0;
@@ -1396,7 +1364,7 @@
         : "";
       const guards = (board.guardrails || []).filter((note) => !note.startsWith("Price stays above cost"));
       document.querySelector("#trust-body").innerHTML = `
-        ${weak ? `<p class="caution">${escapeHtml(board.evaluation || "")}</p>` : `<p>${escapeHtml(board.evaluation || "No hold-out miss on this file.")}</p>`}
+        ${weak ? `<p class="caution">${escapeHtml(board.evaluation || "")}</p>` : `<p>${escapeHtml(board.evaluation || "No check against last week on this file.")}</p>`}
         ${countLine}
         ${workingHtml(`${list}
         ${guards.length ? `<p class="quiet">${escapeHtml(guards.join(" "))}</p>` : ""}
@@ -1460,11 +1428,10 @@
           return;
         }
         board = body.dashboard;
-        postHits = Number(board.sentiment_hits) || 0;
-        whatIf = null;
         curveTicket += 1;
         fillResults();
         show(5);
+        nudgeEstimate();
       } finally {
         next.disabled = false;
         paint();

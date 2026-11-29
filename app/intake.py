@@ -33,7 +33,8 @@ ALIASES = {
     },
     "product": {
         "product", "sku", "stockcode", "stock code", "item", "item code",
-        "description", "product name", "product code", "item name",
+        "description", "product name", "product code", "product id",
+        "product description", "item name",
     },
     "invoice": {
         "invoice", "invoiceno", "invoice no", "invoice number", "order",
@@ -66,6 +67,12 @@ def _date_choices(value: str) -> tuple[list, str]:
             return [datetime.strptime(head, fmt).date()], head
         except ValueError:
             continue
+    # 20210601 is a date. It is not a number of units.
+    if re.fullmatch(r"\d{8}", head):
+        try:
+            return [datetime.strptime(head, "%Y%m%d").date()], head
+        except ValueError:
+            pass
     found = []
     for fmt in ("%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d/%m/%y", "%m/%d/%y"):
         try:
@@ -80,8 +87,8 @@ def _date_choices(value: str) -> tuple[list, str]:
 
 
 def _header_map(fieldnames: list[str]) -> dict[str, str]:
-    # The first matching column wins. Description before StockCode means the
-    # product is the description, and a code such as 85123A will not match.
+    # The first matching column wins. A later product column is used only when
+    # the name you typed is actually in that column.
     found = {}
     for original in fieldnames:
         key = _norm(original)
@@ -89,6 +96,51 @@ def _header_map(fieldnames: list[str]) -> dict[str, str]:
             if key in names and role not in found:
                 found[role] = original
     return found
+
+
+def _product_key(value: str) -> str:
+    # Imported here so loading a sales file does not import the agents package
+    # while this module is still starting.
+    from app.agents.cleaning_agent import product_key
+
+    return product_key(value)
+
+
+def _product_columns(fieldnames: list[str]) -> list[str]:
+    return [original for original in fieldnames if _norm(original) in ALIASES["product"]]
+
+
+def _choose_product_column(fieldnames: list[str], rows: list[dict], product_code: str, mapping: dict[str, str]) -> None:
+    # A file can have a SKU and a product name. SKU comes first, and a shop
+    # that types the name would otherwise be told the file has a thousand codes.
+    columns = _product_columns(fieldnames)
+    if not columns:
+        return
+    mapping["product"] = columns[0]
+    typed = product_code.strip()
+    if not typed or len(columns) == 1:
+        return
+    target = _product_key(typed)
+    best = columns[0]
+    best_hits = 0
+    for column in columns:
+        hits = sum(1 for row in rows if _product_key(str(row.get(column, "") or "")) == target)
+        if hits > best_hits:
+            best = column
+            best_hits = hits
+    if best_hits:
+        mapping["product"] = best
+
+
+def _header_cells(rows: list[list[str]]) -> str:
+    # Show the header row, not the first dates and amounts. Those sort first
+    # and used to hide the real column names.
+    for row in rows[:8]:
+        words = [cell.strip() for cell in row if cell.strip() and _norm(cell) and not re.fullmatch(r"[\d.,]+", cell.strip())]
+        if len(words) >= 2:
+            return ", ".join(_norm(cell) for cell in words[:12])
+    seen = sorted({_norm(cell) for row in rows[:8] for cell in row if cell.strip()})
+    return ", ".join(seen[:12])
 
 
 def read_sales_report(text: str, product_code: str, stated_price: float | None) -> tuple[list[SalesRow], str, list[str]]:
@@ -115,8 +167,7 @@ def read_sales_report(text: str, product_code: str, stated_price: float | None) 
     if header_index is None:
         if not rows_in:
             rows_in = list(csv.reader(io.StringIO(text)))
-        seen = sorted({_norm(cell) for row in rows_in[:8] for cell in row if cell.strip()})
-        shown = ", ".join(seen[:12]) or "none"
+        shown = _header_cells(rows_in) or "none"
         raise ValueError(
             "Could not find a date and a quantity in this report. "
             f"Columns seen: {shown}. Export a table that has a date and units sold, or paste that table."
@@ -124,6 +175,7 @@ def read_sales_report(text: str, product_code: str, stated_price: float | None) 
     fieldnames = rows_in[header_index]
     body = rows_in[header_index + 1 :]
     dict_rows = [dict(zip(fieldnames, row)) for row in body if any(cell.strip() for cell in row)]
+    _choose_product_column(fieldnames, dict_rows, product_code, mapping)
     if "price" not in mapping and "revenue" not in mapping and (stated_price is None or stated_price <= 0):
         raise ValueError("This report has no price or sales amount. Enter your current price.")
     pending = []
@@ -134,11 +186,17 @@ def read_sales_report(text: str, product_code: str, stated_price: float | None) 
             choices, raw_date = _date_choices(raw.get(mapping["date"], ""))
             quantity = _number(raw.get(mapping["quantity"], ""))
             revenue = None
+            blank_amount = False
             if "price" in mapping:
                 unit_price = _number(raw.get(mapping["price"], ""))
                 revenue_cell = raw.get(mapping["revenue"], "").strip() if "revenue" in mapping else ""
+                # A filled-in 0 is a blank amount, not a price of zero and not a mismatch.
                 if revenue_cell:
-                    revenue = _number(revenue_cell)
+                    amount = _number(revenue_cell)
+                    if amount == 0:
+                        blank_amount = True
+                    else:
+                        revenue = amount
             elif "revenue" in mapping and quantity:
                 # No unit-price column: price = sales amount / units.
                 unit_price = _number(raw.get(mapping["revenue"], "")) / quantity
@@ -160,11 +218,15 @@ def read_sales_report(text: str, product_code: str, stated_price: float | None) 
                 "revenue": revenue,
                 "product": product,
                 "invoice": invoice,
+                "blank_amount": blank_amount,
             }
         )
     # An unambiguous date (2024-08-05, or a slash date with only one valid reading) is an anchor.
     anchors = [item["choices"][0] for item in pending if len(item["choices"]) == 1]
     parsed: list[SalesRow] = []
+    mismatches = []
+    blank_amounts = 0
+    typed = product_code.strip()
     for item in pending:
         choices = item["choices"]
         if len(choices) == 1 or not anchors:
@@ -175,25 +237,27 @@ def read_sales_report(text: str, product_code: str, stated_price: float | None) 
 
             sold_on = min(choices, key=distance)
             label = f"invoice {item['invoice']}" if item["invoice"] else "a row"
+            about_this = (not typed) or _product_key(item["product"]) == _product_key(typed)
             # Farther than 45 days from every anchor: drop the row instead of inventing a week.
             if distance(sold_on) > 45:
                 skipped += 1
-                warnings.append(
-                    f"Date {item['raw_date']} on {label} is not in the same period as the other sales, so that row was skipped."
-                )
+                if about_this:
+                    warnings.append(
+                        f"Date {item['raw_date']} on {label} is not in the same period as the other sales, so that row was skipped."
+                    )
                 continue
-            if sold_on != choices[0]:
+            if about_this and sold_on != choices[0]:
                 warnings.append(
                     f"Date {item['raw_date']} on {label} was read as {sold_on.strftime('%d %b %Y').lstrip('0')} so it sits with the other sales."
                 )
-        if item["revenue"] is not None and item["quantity"]:
+        about_this = (not typed) or _product_key(item["product"]) == _product_key(typed)
+        if about_this and item["quantity"] > 0 and item["blank_amount"]:
+            blank_amounts += 1
+        if about_this and item["revenue"] is not None and item["quantity"] > 0:
             expected = item["quantity"] * item["unit_price"]
             # Warn only. The unit price is still the price used for the recommendation.
             if abs(item["revenue"] - expected) > max(0.05, 0.02 * abs(expected)):
-                label = f"Invoice {item['invoice']}" if item["invoice"] else "One row"
-                warnings.append(
-                    f"{label}: sales amount {item['revenue']:g} does not equal {item['quantity']:g} × {item['unit_price']:g} = {expected:g}. The unit price was used."
-                )
+                mismatches.append((item, expected))
         parsed.append(
             SalesRow(
                 sold_on=sold_on,
@@ -203,6 +267,22 @@ def read_sales_report(text: str, product_code: str, stated_price: float | None) 
                 invoice=item["invoice"],
             )
         )
+    if blank_amounts == 1:
+        warnings.append("One row has a sales amount of 0. The unit price was used.")
+    elif blank_amounts > 1:
+        warnings.append(f"{blank_amounts} rows have a sales amount of 0. The unit price was used.")
+    if len(mismatches) > 3:
+        warnings.append(
+            f"{len(mismatches)} rows: sales amount does not equal units × unit price. "
+            "The unit price was used."
+        )
+    else:
+        for item, expected in mismatches:
+            label = f"Invoice {item['invoice']}" if item["invoice"] else "One row"
+            warnings.append(
+                f"{label}: sales amount {item['revenue']:g} does not equal "
+                f"{item['quantity']:g} × {item['unit_price']:g} = {expected:g}. The unit price was used."
+            )
     if not parsed:
         raise ValueError("The report had a header, but no usable sales rows under it.")
     used = ", ".join(

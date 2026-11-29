@@ -48,6 +48,22 @@ class TransformAgent(Agent):
                     f"Last week mixes prices from {min(prices):g} to {max(prices):g}. "
                     f"The price used, {weekly[-1].avg_price:g}, is the average."
                 )
+        # One invoice far above the rest of this product is still in the average.
+        # Name it. Do not drop it and do not change the charge.
+        positive = sorted(row.unit_price for row in ctx.clean_rows if row.unit_price > 0)
+        if len(positive) >= 5:
+            usual = positive[len(positive) // 2]
+            stray = sorted({row.unit_price for row in ctx.clean_rows if usual and row.unit_price > 2 * usual})
+            if len(stray) == 1:
+                ctx.warnings.append(
+                    f"Invoice price {stray[0]:g} is more than double the usual price ({usual:g}). "
+                    "That row is still in the weeks."
+                )
+            elif stray:
+                ctx.warnings.append(
+                    f"{len(stray)} invoice prices are more than double the usual price ({usual:g}). "
+                    f"The highest is {stray[-1]:g}. Those rows are still in the weeks."
+                )
         if len(weekly) < 4:
             ctx.errors.append("Need at least 4 weeks of history after aggregation.")
         else:

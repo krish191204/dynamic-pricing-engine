@@ -63,7 +63,10 @@ class CleaningAgent(Agent):
                         order.append(row.product_code)
                         counts[row.product_code] = 0
                     counts[row.product_code] += 1
-                listed = ", ".join(f"{code} ({counts[code]} rows)" for code in order)
+                shown = order[:8]
+                listed = ", ".join(f"{code} ({counts[code]} rows)" for code in shown)
+                if len(order) > len(shown):
+                    listed += f", and {len(order) - len(shown)} more"
                 if listed:
                     ctx.errors.append(
                         f"No rows match {ctx.product_code}. This file has {listed}. Type one of those codes."

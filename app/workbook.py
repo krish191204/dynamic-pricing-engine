@@ -31,10 +31,7 @@ def elasticity_from_weeks(weekly) -> dict[str, Any]:
             "elasticity": None,
             "r_squared": None,
             "implied_drop_percent": None,
-            "note": (
-                "The weeks do not move price enough to read a slope. "
-                "A desk would need more weeks where the shelf price actually changed."
-            ),
+            "note": "The shelf price does not move enough in these weeks to read a slope.",
         }
     xs = [math.log(price) for price, _qty in pairs]
     ys = [math.log(qty) for _price, qty in pairs]
@@ -59,6 +56,35 @@ def elasticity_from_weeks(weekly) -> dict[str, Any]:
     sse = sum((y - yhat) ** 2 for y, yhat in zip(ys, fitted))
     r_squared = None if sst < 1e-12 else 1 - sse / sst
     implied = (1 - (1.1**slope)) * 100
+    rounded_r = None if r_squared is None else round(r_squared, 3)
+    # A rising slope is not a sales-fall. The sentence used to say "cut" even
+    # when the percent was negative. A flat slope is not a rise either.
+    if abs(slope) < 1e-9:
+        return {
+            "usable": False,
+            "weeks_used": n,
+            "distinct_prices": len(distinct),
+            "elasticity": round(slope, 3),
+            "r_squared": rounded_r,
+            "implied_drop_percent": round(implied, 1),
+            "note": (
+                f"Across {n} weeks, units did not move with price (slope {slope:.3f}). "
+                "There is no sales-fall to read from these weeks."
+            ),
+        }
+    if slope >= 0:
+        return {
+            "usable": False,
+            "weeks_used": n,
+            "distinct_prices": len(distinct),
+            "elasticity": round(slope, 3),
+            "r_squared": rounded_r,
+            "implied_drop_percent": round(implied, 1),
+            "note": (
+                f"Across {n} weeks, log units on log price has slope {slope:.3f}. "
+                "Higher prices lined up with more units, so this is not a sales-fall percent."
+            ),
+        }
     noisy = r_squared is not None and r_squared < 0.15
     note = (
         f"Across {n} weeks, log units on log price has slope {slope:.3f}. "
@@ -71,7 +97,7 @@ def elasticity_from_weeks(weekly) -> dict[str, Any]:
         "weeks_used": n,
         "distinct_prices": len(distinct),
         "elasticity": round(slope, 3),
-        "r_squared": None if r_squared is None else round(r_squared, 3),
+        "r_squared": rounded_r,
         "implied_drop_percent": round(implied, 1),
         "note": note,
     }

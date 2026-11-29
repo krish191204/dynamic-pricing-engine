@@ -22,6 +22,7 @@
     input { padding: 8px 10px; border: 1px solid var(--control); border-radius: 6px; font: inherit; }
     button { width: 100%; min-height: 36px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: 500 14px/1 inherit; cursor: pointer; }
     .error { color: var(--negative); margin: 0 0 12px; }
+    a { color: inherit; }
   </style>
 </head>
 <body>
@@ -35,13 +36,9 @@
   <main class="wrap">
     <div class="sheet">
       <h2>Sign in</h2>
-      <p class="ask">Use the course username and password. This is not an account store.</p>
+      <p class="ask"><!--ASK--></p>
       <!--ERROR-->
-      <form method="post" action="/login">
-        <label>Username<input name="username" autocomplete="username" required /></label>
-        <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
-        <button type="submit">Sign in</button>
-      </form>
+      <!--FORM-->
     </div>
   </main>
 </body>

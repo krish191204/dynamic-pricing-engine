@@ -1,5 +1,5 @@
 Kaggle — Women Clothing Ecommerce Sales Data
 https://www.kaggle.com/datasets/shilongzhuang/-women-clothing-ecommerce-sales-data
 Real shop sales (June–September 2022). Converted to date,product,price,quantity,invoice.
-Default demo SKU: 799 (most rows). Re-download: .venv/bin/python -m app.kaggle_sample
+Page sample: SKU 89. SKU 799 is the largest series and stays in this file for the pipeline test. The catalog tests use 77, 708, and 1719, the SKUs that break a check. Re-download: .venv/bin/python -m app.kaggle_sample
 Do not invent rows. Do not commit ~/.kaggle/kaggle.json.

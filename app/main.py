@@ -11,10 +11,6 @@ Then open http://127.0.0.1:8000
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import os
-import secrets
 from html import escape
 from pathlib import Path
 
@@ -22,6 +18,7 @@ from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from app import auth_gate
 from app.apparel import curve_for
 from app.orchestrator import run_analysis
 
@@ -29,8 +26,9 @@ from app.orchestrator import run_analysis
 app = FastAPI(title="Dynamic pricing and inventory engine", version="0.1.0")
 
 ROOT = Path(__file__).resolve().parents[1]
-# Default built-in sample: real Kaggle women's clothing sales, SKU 799 (on disk).
-SAMPLE = ROOT / "data" / "kaggle_sku_799.csv"
+# Page sample: real Kaggle women's clothing sales. SKU 89 is the one the
+# checkbox fills. The file also holds SKU 799, which the pipeline test uses.
+SAMPLE = ROOT / "data" / "apparel" / "kaggle_women_clothing_sales.csv"
 UCI_SAMPLE = ROOT / "data" / "uci_85123A.csv"
 JACKET_SAMPLE = ROOT / "data" / "sample_sales.csv"
 KAGGLE_SKU = ROOT / "data" / "apparel" / "kaggle_sku_799.csv"
@@ -40,19 +38,15 @@ LOGIN_PAGE = Path(__file__).resolve().parent / "static" / "login.html"
 
 # sample_id → (csv, product_code, optional sentiment path)
 SAMPLES = {
-    "kaggle": (SAMPLE if SAMPLE.is_file() else KAGGLE_SKU, "799", None),
+    "kaggle": (SAMPLE if SAMPLE.is_file() else KAGGLE_SKU, "89", None),
     "uci": (UCI_SAMPLE, "85123A", None),
     "jacket": (JACKET_SAMPLE, "JACKET-01", None),
 }
 
-# Course gate. Not a user database.
-LOGIN_USER = "SE123"
-LOGIN_PASS = "SE123"
-COOKIE = "session"
-# Signs the cookie so a made-up value is rejected. C4: the key is never in git.
-# Set SESSION_SECRET to keep sign-ins across restarts; otherwise each start picks a random key.
-COOKIE_SECRET = os.environ.get("SESSION_SECRET", "").encode() or secrets.token_bytes(32)
-TOKEN = hmac.new(COOKIE_SECRET, b"ok", hashlib.sha256).hexdigest()
+# Course gate when Supabase is not configured. See app/auth_gate.py.
+auth_gate.load_dotenv(ROOT)
+COOKIE = auth_gate.COOKIE
+TOKEN = auth_gate.course_token()
 
 
 class RunRequest(BaseModel):
@@ -95,13 +89,55 @@ class CurveRequest(BaseModel):
 
 
 def _signed_in(request: Request) -> bool:
-    return secrets.compare_digest(request.cookies.get(COOKIE) or "", TOKEN)
+    return auth_gate.signed_in(request.cookies.get(COOKIE))
 
 
-def _login_html(error: str = "") -> HTMLResponse:
+def _login_html(error: str = "", mode: str = "signin") -> HTMLResponse:
     html = LOGIN_PAGE.read_text(encoding="utf-8")
     block = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
-    return HTMLResponse(html.replace("<!--ERROR-->", block))
+    if auth_gate.configured():
+        signup = mode == "signup"
+        ask = "Create an account with your email." if signup else "Sign in with your email."
+        form = _account_form("/signup" if signup else "/login", "Create account" if signup else "Sign in")
+        link = (
+            '<p class="ask"><a href="/login">Already have an account? Sign in</a></p>'
+            if signup
+            else '<p class="ask"><a href="/login?mode=signup">Create an account</a></p>'
+        )
+    else:
+        ask = "Sign in with the course username and password."
+        form = """<form method="post" action="/login">
+        <label>Username<input name="username" autocomplete="username" required /></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit">Sign in</button>
+      </form>"""
+        link = ""
+    html = (
+        html.replace("<!--ASK-->", ask)
+        .replace("<!--ERROR-->", block)
+        .replace("<!--FORM-->", form + link)
+    )
+    return HTMLResponse(html)
+
+
+def _account_form(action: str, button: str) -> str:
+    return f"""<form method="post" action="{action}">
+        <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit">{button}</button>
+      </form>"""
+
+
+def _session_cookie(response: RedirectResponse, token: str, max_age: int) -> RedirectResponse:
+    response.set_cookie(
+        COOKIE,
+        token,
+        httponly=True,
+        samesite="lax",
+        max_age=max_age,
+        path="/",
+    )
+    return response
 
 
 def _need_sign_in() -> JSONResponse:
@@ -115,28 +151,29 @@ def health() -> dict:
 
 
 @app.get("/login")
-def login_form(request: Request):
+def login_form(request: Request, mode: str = ""):
     if _signed_in(request):
         return RedirectResponse("/", status_code=303)
-    return _login_html()
+    return _login_html(mode="signup" if mode == "signup" else "signin")
 
 
 @app.post("/login")
-def login_submit(username: str = Form(""), password: str = Form("")):
-    user_ok = secrets.compare_digest(username.strip(), LOGIN_USER)
-    pass_ok = secrets.compare_digest(password, LOGIN_PASS)
-    if not (user_ok and pass_ok):
-        return _login_html("Username or password is wrong.")
-    response = RedirectResponse("/", status_code=303)
-    response.set_cookie(
-        COOKIE,
-        TOKEN,
-        httponly=True,
-        samesite="lax",
-        max_age=14 * 24 * 3600,
-        path="/",
-    )
-    return response
+def login_submit(username: str = Form(""), email: str = Form(""), password: str = Form("")):
+    token, max_age, error = auth_gate.sign_in((email or username).strip(), password)
+    if error or not token:
+        return _login_html(error or "Email or password is wrong.")
+    return _session_cookie(RedirectResponse("/", status_code=303), token, max_age)
+
+
+@app.post("/signup")
+def signup_submit(email: str = Form(""), password: str = Form("")):
+    token, max_age, error = auth_gate.sign_up(email.strip(), password)
+    if error:
+        confirm = error.startswith("Check your email")
+        return _login_html(error, mode="signin" if confirm else "signup")
+    if not token:
+        return _login_html("That email could not be registered.", mode="signup")
+    return _session_cookie(RedirectResponse("/", status_code=303), token, max_age)
 
 
 @app.post("/logout")
@@ -177,10 +214,11 @@ def create_run(body: RunRequest, request: Request) -> dict:
         body.use_sample = False
     sentiment_path = None
     if sample_id and sample_id in SAMPLES:
-        csv_file, product_code, sentiment_file = SAMPLES[sample_id]
+        csv_file, default_code, sentiment_file = SAMPLES[sample_id]
         csv_path = str(csv_file)
         sentiment_path = str(sentiment_file) if sentiment_file else None
-        display_code = body.product_code or product_code
+        product_code = (body.product_code or "").strip() or default_code
+        display_code = product_code
     elif body.report_text and body.report_text.strip():
         UPLOADS.mkdir(parents=True, exist_ok=True)
         pasted_file = UPLOADS / "pasted-report.txt"
@@ -212,7 +250,7 @@ def create_run(body: RunRequest, request: Request) -> dict:
 
 @app.post("/curve")
 def rescore_curve(body: CurveRequest, request: Request) -> dict:
-    """Same cookie as /runs. Lets the UI reshape the chart when post mood changes."""
+    """Same cookie as /runs. Applies the cached post score to the units estimate."""
     if not _signed_in(request):
         return _need_sign_in()
     anchors = [body.current_price]

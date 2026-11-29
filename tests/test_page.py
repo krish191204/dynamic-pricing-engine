@@ -1,6 +1,5 @@
 """Static checks on index.html: the wording the shall table depends on."""
 
-import re
 from pathlib import Path
 
 from app import apparel
@@ -12,15 +11,12 @@ def _page() -> str:
     return PAGE.read_text(encoding="utf-8")
 
 
-def _words(name: str) -> set[str]:
-    match = re.search(rf"const {name} = \[(.*?)\];", _page(), re.S)
-    assert match, f"{name} not found in index.html"
-    return set(re.findall(r'"([a-z]+)"', match.group(1)))
-
-
-def test_paste_word_lists_match_python():
-    assert _words("POSITIVE_WORDS") == set(apparel._POSITIVE)
-    assert _words("NEGATIVE_WORDS") == set(apparel._NEGATIVE)
+def test_page_does_not_score_posts_itself():
+    page = _page()
+    assert "POSITIVE_WORDS" not in page
+    assert "Post mood" not in page
+    assert "half weight" not in page
+    assert apparel._POSITIVE and apparel._NEGATIVE
 
 
 def test_price_step_says_recommendation_only():
@@ -30,12 +26,8 @@ def test_price_step_says_recommendation_only():
 def test_sliders_are_labelled_what_if_only():
     page = _page()
     assert "What-if · moves this chart only. The charge above stays." in page
-    assert "The charge above did not change." in page
-
-
-def test_no_season_wording_on_the_page():
-    assert "Season path" not in _page()
-    assert "season path" not in _page()
+    assert "The charge above stays" in page
+    assert "Post mood" not in page
 
 
 def test_help_explains_the_step_you_are_on():
@@ -43,9 +35,22 @@ def test_help_explains_the_step_you_are_on():
     assert 'aria-label="Help"' in page
     assert "Nothing here is sent to a till." in page
     assert "The charge uses that percent." in page
-    assert "The sliders move the chart only." in page
+    assert "The chart does not change the charge." in page
     assert "They are units, not a shelf price." in page
     assert "manager" not in page.lower()
+
+
+def test_no_season_wording_on_the_page():
+    assert "Season path" not in _page()
+    assert "season path" not in _page()
+
+
+def test_sample_on_the_page_is_sku_89():
+    page = _page()
+    assert "Use the sample (women’s clothing, SKU 89)" in page
+    assert 'form.product_code.value = "89"' in page
+    assert 'form.stock_on_hand.value = "6"' in page
+    assert 'form.unit_cost.value = "100"' in page
 
 
 def test_page_does_not_recompute_the_demand_level():

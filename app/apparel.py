@@ -225,7 +225,7 @@ def curve_for(
     beta: float = 0.05,
     beta_status: str = "prior",
 ) -> dict:
-    """POST /curve — recompute price_curve when the user moves the posts slider."""
+    """POST /curve — recompute the units estimate from the cached post score."""
     from app.desk import apply_news_forecast
     from app.pricing_math import price_curve
 
@@ -240,6 +240,9 @@ def curve_for(
     return {
         "forecast_units": news.forecast_units,
         "demand_level": news.demand_level,
+        "units_from_shop": news.units_from_shop,
+        "units_from_cpi": news.units_from_cpi,
+        "units_from_posts": news.units_from_posts,
         "sentiment_score": news.shrunk,
         "sentiment_hits": news.sentiment_hits,
         "price_curve": price_curve(
