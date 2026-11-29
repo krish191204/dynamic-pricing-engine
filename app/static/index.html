@@ -59,7 +59,21 @@
       top: 0;
       z-index: 2;
     }
-    .out { margin-left: auto; }
+    .icon-help {
+      margin-left: auto;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 99px;
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .icon-help svg { width: 16px; height: 16px; }
+    .out { margin-left: 0; }
     .out button {
       width: auto;
       min-height: 32px;
@@ -96,9 +110,43 @@
     }
     .steps button[aria-current="step"] { background: var(--text); color: #fff; }
     .steps button:disabled { opacity: 0.4; cursor: not-allowed; }
-    .steps button:focus-visible, .nav button:focus-visible, input:focus, textarea:focus {
+    .steps button:focus-visible, .nav button:focus-visible, .icon-help:focus-visible, input:focus, textarea:focus {
       outline: 2px solid var(--text);
       outline-offset: 2px;
+    }
+    dialog.help {
+      width: min(440px, calc(100% - 32px));
+      max-height: calc(100vh - 32px);
+      margin: auto;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      background: var(--surface);
+      color: var(--text);
+      overflow: hidden;
+    }
+    dialog.help .help-body {
+      max-height: calc(100vh - 140px);
+      overflow: auto;
+      padding: 22px 22px 8px;
+    }
+    dialog.help form {
+      margin: 0;
+      padding: 8px 22px 16px;
+      background: var(--surface);
+    }
+    dialog.help::backdrop { background: rgba(10, 10, 10, 0.35); }
+    dialog.help h2 { margin: 0 0 8px; font-size: 22px; }
+    dialog.help h3 { margin: 16px 0 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+    dialog.help p, dialog.help li { font-size: 14px; }
+    dialog.help ol { margin: 0; padding-left: 18px; }
+    dialog.help li { margin: 6px 0; }
+    dialog.help li[aria-current="step"] { font-weight: 500; }
+    dialog.help button {
+      margin-top: 16px;
+      width: auto;
+      min-height: 36px;
+      padding: 8px 14px;
     }
     .sheet {
       background: var(--surface);
@@ -376,6 +424,13 @@
       <circle cx="9" cy="11" r="1.1" fill="currentColor" />
     </svg>
     <h1>Price the next week</h1>
+    <button type="button" class="icon-help" id="help" aria-label="Help" aria-haspopup="dialog" aria-controls="help-dialog">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.4" />
+        <path d="M6.2 6.1a1.8 1.8 0 1 1 2.3 1.7c-.5.2-.7.5-.7.9V9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+        <circle cx="8" cy="11.3" r="0.7" fill="currentColor" />
+      </svg>
+    </button>
     <form class="out" method="post" action="/logout">
       <button type="submit">Sign out</button>
     </form>
@@ -386,7 +441,7 @@
       <section class="step" data-step="product">
         <p class="kicker">1 of 9 · The product</p>
         <h2>Which product is this?</h2>
-        <p class="ask">Name it, then give its sales — your file, a paste, or an apparel scenario built to stress the desk.</p>
+        <p class="ask">Name the product. Use the sample, or bring your own sales.</p>
         <div class="fields">
           <label>Product code<input name="product_code" placeholder="799" required autocomplete="off" /></label>
           <label class="file">Sales report
@@ -394,9 +449,9 @@
             <span class="file-name" id="file-name">Choose a CSV, TSV, or text file</span>
           </label>
           <label>Or paste the table<textarea name="report_text" placeholder="date, product, price, quantity"></textarea></label>
-          <label class="check"><input name="use_sample" type="checkbox" /> Use the Kaggle women’s clothing sample (SKU 799, on this machine)</label>
+          <label class="check"><input name="use_sample" type="checkbox" /> Use the sample (women’s top, SKU 799)</label>
         </div>
-        <p class="hint">Tick the box to use <code>data/kaggle_sku_799.csv</code> — real Kaggle shop sales (shilongzhuang). It fills stock 80, cost 120, 6 weeks, market 250, sales fall 15%. Leave the paste box empty. Leave “Price now if no price” empty too.</p>
+        <p class="hint">The sample fills stock 80, cost 120, 6 weeks, a market price of 250, and a 15% sales fall. Leave the paste box empty.</p>
       </section>
 
       <section class="step" data-step="stock" hidden>
@@ -413,13 +468,13 @@
       <section class="step" data-step="market" hidden>
         <p class="kicker">3 of 9 · The market</p>
         <h2>What is the market doing?</h2>
-        <p class="ask">A price you can see now, and your guess of how far sales fall if your price rises 10%. After the run we also read that same idea off your weeks, and show both.</p>
+        <p class="ask">A price you can see now, and your guess of how far sales fall if your price rises 10%.</p>
         <div class="fields">
           <label>Market price now<input name="competitor_price" type="number" min="0.01" step="any" inputmode="decimal" required /></label>
           <label>Your guess: sales fall if price rises 10%<input name="sales_drop_percent" type="number" min="0" step="any" inputmode="decimal" required /></label>
           <label>Price now, if the report has no price<input name="stated_price" type="number" min="0.01" step="any" inputmode="decimal" /></label>
         </div>
-        <p class="hint">The suggested price still uses the percent you type, so you can check it with a calculator. Leave the last box empty when the file already has a price or a sales amount.</p>
+        <p class="hint">The charge uses the percent you type. Leave the last box empty when the file already has a price.</p>
       </section>
 
       <section class="step" data-step="sales" data-read="true" hidden>
@@ -432,14 +487,14 @@
       <section class="step" data-step="forecast" data-read="true" hidden>
         <p class="kicker">5 of 9 · Forecast</p>
         <h2>Next week</h2>
-        <p class="ask">Your file sets the base. Apparel index and posts multiply it. Below is the merged forecast.</p>
+        <p class="ask">Units you can expect next week, from your recent sales.</p>
         <div id="forecast-body"></div>
       </section>
 
       <section class="step" data-step="price" data-read="true" hidden>
         <p class="kicker">6 of 9 · Price</p>
         <h2>What to charge now</h2>
-        <p class="ask">The charge is week 1 of a plan for the weeks left before your stock loses value. Under it: the plan week by week, its profit against keeping last week's price, and a what-if chart.</p>
+        <p class="ask">The figure is week 1. Under it is the plan, and how that plan compares with keeping last week's price.</p>
         <div id="price-body"></div>
       </section>
 
@@ -460,7 +515,7 @@
       <section class="step" data-step="stats" data-read="true" hidden>
         <p class="kicker">9 of 9 · Statistics</p>
         <h2>Optional detail</h2>
-        <p class="ask">Means and correlations for markers. They do not change the charge — leave Show working closed unless you need them.</p>
+        <p class="ask">Extra sums from the same weeks. They do not change the charge.</p>
         <div id="stats-body"></div>
       </section>
 
@@ -471,6 +526,17 @@
       </div>
     </form>
   </main>
+  <dialog class="help" id="help-dialog" aria-labelledby="help-title">
+    <div class="help-body">
+      <h2 id="help-title">How to move through this</h2>
+      <p>Back and Continue move one step. The names along the top jump to a step you have already reached. Sales through Stats open after you get a price. Nothing here is sent to a till.</p>
+      <h3>This step</h3>
+      <p id="help-now"></p>
+      <h3>All nine steps</h3>
+      <ol id="help-map"></ol>
+    </div>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
   <script>
     const form = document.querySelector("#run-form");
     const steps = [...form.querySelectorAll(".step")];
@@ -484,6 +550,52 @@
     const POSITIVE_WORDS = ["love", "loved", "great", "good", "beautiful", "perfect", "buy", "best", "amazing"];
     const NEGATIVE_WORDS = ["hate", "hated", "bad", "disappointing", "disappointed", "worst", "ugly", "awful", "return"];
     const labels = ["Product", "Stock", "Market", "Sales", "Forecast", "Price", "Cover", "Trust", "Stats"];
+    const helpSteps = [
+      "Name the product. Tick the sample to fill a women’s top, or choose your own file, or paste a table. Leave the paste box empty when you use the sample.",
+      "Stock is how many you hold. Unit cost is what one costs you. Weeks is how soon unsold stock should be gone. The plan covers those weeks.",
+      "Market price is a price you can see now. The percent is how far you think sales fall if your price rises 10%. The charge uses that percent. Continue on this step gets the price.",
+      "Each bar is one week from the file. Latest is the last week. This chart does not set the charge.",
+      "The figure is units you can expect next week, from your last four weeks. Apparel prices and posts can nudge that figure. They are units, not a shelf price.",
+      "The large figure is week 1 of the plan for the weeks left. Under it is the plan, and how that plan compares with keeping last week’s price. The sliders move the chart only. The charge stays.",
+      "Cover is the stock you typed, divided by next week’s units. It says whether the stock looks short or long. It does not change the charge.",
+      "This step says how far off last week’s guess was, and how many rows were left out. The invoices and the extra checks are under Show working.",
+      "These are extra sums from the same weeks. They do not change the charge.",
+    ];
+    const helpBrief = [
+      "Name the product, or use the sample.",
+      "How many you hold, what one costs, and how many weeks are left.",
+      "The price you can see, and the sales-fall percent. Continue gets the price.",
+      "The weeks in the file. This does not set the charge.",
+      "Units next week. Apparel prices and posts are not a shelf price.",
+      "Week 1 of the plan. The sliders do not change the charge.",
+      "How long the stock lasts. It does not change the charge.",
+      "The miss and the dropped rows. The list is under Show working.",
+      "Extra sums. They do not change the charge.",
+    ];
+    const helpButton = document.querySelector("#help");
+    const helpDialog = document.querySelector("#help-dialog");
+    const helpNow = document.querySelector("#help-now");
+    const helpMap = document.querySelector("#help-map");
+
+    function fillHelp() {
+      helpNow.textContent = helpSteps[index];
+      helpMap.replaceChildren(...labels.map((label, i) => {
+        const item = document.createElement("li");
+        if (i === index) item.setAttribute("aria-current", "step");
+        const name = document.createElement("strong");
+        name.textContent = `${label}. `;
+        item.append(name, document.createTextNode(helpBrief[i]));
+        return item;
+      }));
+    }
+
+    helpButton.addEventListener("click", () => {
+      fillHelp();
+      helpDialog.showModal();
+    });
+    helpDialog.addEventListener("click", (event) => {
+      if (event.target === helpDialog) helpDialog.close();
+    });
     let index = 0;
     let board = null;
 
@@ -592,6 +704,16 @@
 
     function leftClause(point) {
       return Number(point.wasted) > 0.05 ? `about ${unitsPhrase(point.wasted)} are left` : "nothing is left over";
+    }
+
+    function priceMoveSentence() {
+      const current = Number(board.current_price);
+      const suggested = Number(board.suggested_price);
+      if (!current || !Number.isFinite(suggested)) return `Charge ${money(board.suggested_price)}.`;
+      const move = (suggested - current) / current * 100;
+      if (Math.abs(move) < 0.05) return `Same as last week's shelf price, ${money(current)}.`;
+      const direction = move > 0 ? "above" : "below";
+      return `${Math.abs(move).toFixed(0)}% ${direction} last week's shelf price of ${money(current)}.`;
     }
 
     function decisionText(suggested, current) {
@@ -707,15 +829,13 @@
       const postsSub = view
         ? `What-if, as ${num(view.hits)} posts`
         : board.sentiment_posts ? `${board.sentiment_posts} cached` : "None cached";
-      const indexNum = board.apparel_index != null ? num(board.apparel_index) : "—";
-      const indexSub = board.apparel_index != null
-        ? `${escapeHtml(board.apparel_month || "")} · ${(Number(board.apparel_move) * 100).toFixed(2)}% vs 3 mo`
-        : escapeHtml(board.apparel_note || "Not applied");
+      const cpiUnits = board.units_from_cpi;
+      const cpiStrong = cpiUnits == null ? "—" : `${Number(cpiUnits) >= 0 ? "+" : "−"}${num(Math.abs(Number(cpiUnits)))}`;
       const pos = levelBarPosition(level);
       return `<div class="flows" aria-label="Three demand inputs">
-        <div class="flow-card"><span class="name">1 · Your sales file</span><strong>${num(base)}</strong>Four-week mean</div>
-        <div class="flow-card"><span class="name">2 · US apparel index</span><strong>${indexNum}</strong>${indexSub}</div>
-        <div class="flow-card"><span class="name">3 · Post mood</span><strong>${score >= 0 ? "+" : ""}${score.toFixed(2)}</strong>${postsSub}</div>
+        <div class="flow-card"><span class="name">1 · Your recent sales</span><strong>${num(base)}</strong>units, four-week mean</div>
+        <div class="flow-card"><span class="name">2 · Apparel prices</span><strong>${cpiStrong}</strong>units, not a shelf price</div>
+        <div class="flow-card"><span class="name">3 · Posts</span><strong>${score >= 0 ? "+" : ""}${score.toFixed(2)}</strong>${postsSub}</div>
         <div class="flow-merge">Level <strong>${Number(level).toFixed(4)}</strong> → <strong>${num(units)}</strong> units/week drives this chart
           <div class="level-bar" title="Demand level 0.8–1.2"><span style="left:${pos.toFixed(1)}%"></span></div>
         </div>
@@ -812,15 +932,12 @@
           </table>`
         : "";
       const profitLine = delta != null
-        ? `Plan profit ${money(pathProfit)} vs keeping last week's price every week ${money(holdProfit)} (${delta >= 0 ? "+" : "−"}${money(Math.abs(delta))}).`
+        ? `Compared with keeping last week's price every week (${money(holdProfit)}), this plan makes ${money(pathProfit)} (${delta >= 0 ? "+" : "−"}${money(Math.abs(delta))}).`
         : "";
-      const backtest = (board.workbook || {}).backtest || {};
-      const replay = backtest.lines && backtest.lines.find((line) => line.startsWith("On the demand curve"));
       return `<div class="desk-callout" id="season-charge">
         <strong>Plan for the ${weeksPhrase(horizon)} left.</strong> Week 1 is the charge above. Each later week stays within 20% of the week before and never goes under cost.
         ${table}
         ${profitLine ? `<p style="margin:10px 0 0">${escapeHtml(profitLine)}</p>` : ""}
-        ${replay ? `<p class="quiet" style="margin:8px 0 0">${escapeHtml(replay)}</p>` : ""}
       </div>`;
     }
 
@@ -1012,13 +1129,8 @@
 
     function fillPrice() {
       const book = board.workbook || {};
-      const curve = board.price_curve || [];
-      const suggested = nearest(curve, board.suggested_price);
-      const current = nearest(curve, board.current_price);
       const weak = board.mape != null && Number(board.mape) >= 50;
-      const decision = suggested
-        ? decisionText(suggested, current)
-        : `Charge ${money(board.suggested_price)}.`;
+      const decision = priceMoveSentence();
       const options = (board.price_options || []).map((option) => {
         const chosen = option.action === (board.price_action || "");
         const loss = Number(option.profit) < 0 ? " loss" : "";
@@ -1029,9 +1141,9 @@
         ${weak ? `<p class="caution">${escapeHtml(board.evaluation || "This sketch is rough.")}</p>` : ""}
         ${heroHtml(decision)}
         ${seasonDeskCallout()}
-        ${insightsHtml()}
         ${whatIfHtml()}
         ${workingHtml(`
+        ${insightsHtml()}
         <p class="kicker">Single-week rules (reference—not the charge)</p>
         <table>
           <thead><tr><th>Choice</th><th class="num">Price</th><th class="num">Demand</th><th class="num">Profit</th></tr></thead>
@@ -1256,21 +1368,20 @@
       document.querySelector("#sales-body").innerHTML = `
         ${story ? `<p>${escapeHtml(story)}</p>` : ""}
         <p>${history.length} weeks${last ? `. The latest sold ${num(last.quantity)} at ${num(last.avg_price)}.` : ""}</p>
-        ${weeksHtml(history)}
-        <p class="quiet">${escapeHtml(board.intake_note || "")}</p>`;
+        ${weeksHtml(history)}`;
       document.querySelector("#forecast-body").innerHTML = `
-        ${insightsHtml()}
-        ${flowsHtml()}
-        ${forecastBridgeHtml()}
         <p class="figure">${num(board.forecast_units)}</p>
-        <p class="quiet">${forecastLevelLine()}</p>
-        ${workingHtml(`${weak ? `<p class="caution">${escapeHtml(board.evaluation || "")}</p>` : `<p class="quiet">${escapeHtml(board.evaluation || "")}</p>`}
+        <p>Units next week.</p>
+        ${bridgeStripHtml().replace("Priced on", "Built from").replace('id="forecast-strip"', "")}
+        ${weak ? `<p class="caution">Last week that average missed by ${num(board.mape)}%. Treat this figure as rough.</p>` : ""}
+        ${workingHtml(`${flowsHtml()}
+        ${forecastBridgeHtml()}
+        ${apparelIndexLine() ? `<p>${apparelIndexLine()}</p>` : ""}
         <p>${escapeHtml(board.forecast_method || "")}.</p>
         ${workHtml(book.forecast)}`)}`;
       fillPrice();
       const alert = board.inventory_alert || "review";
       document.querySelector("#cover-body").innerHTML = `
-        ${insightsHtml()}
         <p class="figure">${num(board.weeks_of_cover)}</p>
         <p>Weeks of cover. The stock call is <strong>${escapeHtml(alert)}</strong>.</p>
         ${workingHtml(`<p>${escapeHtml(board.inventory_reason || "")}</p>${workHtml(book.cover)}`)}`;
@@ -1353,7 +1464,7 @@
         whatIf = null;
         curveTicket += 1;
         fillResults();
-        show(3);
+        show(5);
       } finally {
         next.disabled = false;
         paint();

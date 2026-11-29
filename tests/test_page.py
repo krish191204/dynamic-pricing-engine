@@ -38,6 +38,16 @@ def test_no_season_wording_on_the_page():
     assert "season path" not in _page()
 
 
+def test_help_explains_the_step_you_are_on():
+    page = _page()
+    assert 'aria-label="Help"' in page
+    assert "Nothing here is sent to a till." in page
+    assert "The charge uses that percent." in page
+    assert "The sliders move the chart only." in page
+    assert "They are units, not a shelf price." in page
+    assert "manager" not in page.lower()
+
+
 def test_page_does_not_recompute_the_demand_level():
     # The level formula lives in app/desk.py only; the page asks POST /curve.
     assert "0.3 *" not in _page()
