@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from app import auth_gate
 from app.apparel import curve_for
+from app.dev_pages import by_slug, home_html, page_html
 from app.orchestrator import run_analysis
 
 # FastAPI turns the functions below into HTTP addresses (routes).
@@ -92,6 +93,10 @@ def _signed_in(request: Request) -> bool:
     return auth_gate.signed_in(request.cookies.get(COOKIE))
 
 
+def _home_for(token: str) -> str:
+    return "/dev" if auth_gate.is_developer(token) else "/"
+
+
 def _login_html(error: str = "", mode: str = "signin") -> HTMLResponse:
     html = LOGIN_PAGE.read_text(encoding="utf-8")
     block = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
@@ -153,7 +158,7 @@ def health() -> dict:
 @app.get("/login")
 def login_form(request: Request, mode: str = ""):
     if _signed_in(request):
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(_home_for(request.cookies.get(COOKIE) or ""), status_code=303)
     return _login_html(mode="signup" if mode == "signup" else "signin")
 
 
@@ -162,7 +167,7 @@ def login_submit(username: str = Form(""), email: str = Form(""), password: str 
     token, max_age, error = auth_gate.sign_in((email or username).strip(), password)
     if error or not token:
         return _login_html(error or "Email or password is wrong.")
-    return _session_cookie(RedirectResponse("/", status_code=303), token, max_age)
+    return _session_cookie(RedirectResponse(_home_for(token), status_code=303), token, max_age)
 
 
 @app.post("/signup")
@@ -173,7 +178,28 @@ def signup_submit(email: str = Form(""), password: str = Form("")):
         return _login_html(error, mode="signin" if confirm else "signup")
     if not token:
         return _login_html("That email could not be registered.", mode="signup")
-    return _session_cookie(RedirectResponse("/", status_code=303), token, max_age)
+    return _session_cookie(RedirectResponse(_home_for(token), status_code=303), token, max_age)
+
+
+@app.get("/dev")
+def developer_home(request: Request):
+    if not _signed_in(request):
+        return RedirectResponse("/login", status_code=303)
+    if not auth_gate.is_developer(request.cookies.get(COOKIE)):
+        return RedirectResponse("/", status_code=303)
+    return HTMLResponse(home_html())
+
+
+@app.get("/dev/{slug}")
+def developer_page(request: Request, slug: str):
+    if not _signed_in(request):
+        return RedirectResponse("/login", status_code=303)
+    if not auth_gate.is_developer(request.cookies.get(COOKIE)):
+        return RedirectResponse("/", status_code=303)
+    page = by_slug(slug)
+    if page is None:
+        return RedirectResponse("/dev", status_code=303)
+    return HTMLResponse(page_html(page))
 
 
 @app.post("/logout")

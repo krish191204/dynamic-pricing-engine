@@ -29,6 +29,7 @@ LOGIN_PASS = "SE123"
 COOKIE = "session"
 COURSE_MAX_AGE = 14 * 24 * 3600
 _USER_CACHE: dict[str, float] = {}
+_EMAIL_CACHE: dict[str, str] = {}
 
 
 def load_dotenv(root: Path) -> None:
@@ -74,6 +75,7 @@ def sign_in(account: str, password: str) -> tuple[str | None, int, str]:
     )
     token = payload.get("access_token") if isinstance(payload, dict) else None
     if status == 200 and token:
+        _remember_email(str(token), payload)
         return str(token), int(payload.get("expires_in") or 3600), ""
     if status == 0:
         return None, 0, "The account service did not answer. Try again."
@@ -97,11 +99,52 @@ def sign_up(email: str, password: str) -> tuple[str | None, int, str]:
         return None, 0, "The account service did not answer. Try again."
     token = _access_token(payload)
     if status in (200, 201) and token:
+        if isinstance(payload, dict):
+            _remember_email(token, payload)
+        _EMAIL_CACHE.setdefault(token, email.strip().lower())
         expires = payload.get("expires_in") if isinstance(payload, dict) else None
         return token, int(expires or 3600), ""
     if status in (200, 201):
         return None, 0, "Check your email to confirm the account, then sign in."
     return None, 0, _plain(payload, "That email could not be registered.")
+
+
+def developer_email() -> str:
+    """Personal account that opens the ten pages. Set in .env. Never committed."""
+    return os.environ.get("DEVELOPER_EMAIL", "").strip().lower()
+
+
+def is_developer(cookie: str | None) -> bool:
+    """True only for the personal email. SE123 and every other shop login stay on the wizard."""
+    wanted = developer_email()
+    if not cookie or not wanted or not configured():
+        return False
+    return _email_for(cookie) == wanted
+
+
+def _remember_email(token: str, payload: dict) -> None:
+    email = ""
+    if isinstance(payload, dict):
+        user = payload.get("user")
+        if isinstance(user, dict):
+            email = str(user.get("email") or "")
+        if not email:
+            email = str(payload.get("email") or "")
+    if token and email:
+        _EMAIL_CACHE[token] = email.strip().lower()
+
+
+def _email_for(cookie: str) -> str:
+    cached = _EMAIL_CACHE.get(cookie)
+    if cached:
+        return cached
+    status, payload = exchange("GET", "/user", token=cookie)
+    if status == 200 and isinstance(payload, dict):
+        email = str(payload.get("email") or "").strip().lower()
+        if email:
+            _EMAIL_CACHE[cookie] = email
+        return email
+    return ""
 
 
 def signed_in(cookie: str | None) -> bool:
