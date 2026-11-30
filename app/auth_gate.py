@@ -26,6 +26,8 @@ import certifi
 
 LOGIN_USER = "SE123"
 LOGIN_PASS = "SE123"
+DEVELOPER_USER = "developer"
+DEVELOPER_PASS = "SE123"
 COOKIE = "session"
 COURSE_MAX_AGE = 14 * 24 * 3600
 _USER_CACHE: dict[str, float] = {}
@@ -55,17 +57,28 @@ def configured() -> bool:
 
 
 def course_token() -> str:
+    return _signed_token(b"ok")
+
+
+def developer_token() -> str:
+    return _signed_token(b"developer")
+
+
+def _signed_token(label: bytes) -> str:
     secret = os.environ.get("SESSION_SECRET", "").encode() or _process_secret()
-    return hmac.new(secret, b"ok", hashlib.sha256).hexdigest()
+    return hmac.new(secret, label, hashlib.sha256).hexdigest()
 
 
 def sign_in(account: str, password: str) -> tuple[str | None, int, str]:
     """Return (token, max_age_seconds, error). Error is empty on success."""
     if not configured():
-        user_ok = secrets.compare_digest(account.strip(), LOGIN_USER)
-        pass_ok = secrets.compare_digest(password, LOGIN_PASS)
-        if user_ok and pass_ok:
+        name = account.strip()
+        shop = secrets.compare_digest(name, LOGIN_USER) and secrets.compare_digest(password, LOGIN_PASS)
+        developer = secrets.compare_digest(name, DEVELOPER_USER) and secrets.compare_digest(password, DEVELOPER_PASS)
+        if shop:
             return course_token(), COURSE_MAX_AGE, ""
+        if developer:
+            return developer_token(), COURSE_MAX_AGE, ""
         return None, 0, "Username or password is wrong."
 
     status, payload = exchange(
@@ -115,11 +128,13 @@ def developer_email() -> str:
 
 
 def is_developer(cookie: str | None) -> bool:
-    """True only for the personal email. SE123 and every other shop login stay on the wizard."""
-    wanted = developer_email()
-    if not cookie or not wanted or not configured():
+    """Shop logins stay on the wizard. Developer is the username, or the personal email."""
+    if not cookie:
         return False
-    return _email_for(cookie) == wanted
+    if not configured():
+        return secrets.compare_digest(cookie, developer_token())
+    wanted = developer_email()
+    return bool(wanted) and _email_for(cookie) == wanted
 
 
 def _remember_email(token: str, payload: dict) -> None:
@@ -151,7 +166,7 @@ def signed_in(cookie: str | None) -> bool:
     if not cookie:
         return False
     if not configured():
-        return secrets.compare_digest(cookie, course_token())
+        return secrets.compare_digest(cookie, course_token()) or secrets.compare_digest(cookie, developer_token())
     now = time.monotonic()
     until = _USER_CACHE.get(cookie)
     if until is not None and until > now:

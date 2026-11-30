@@ -76,6 +76,18 @@ def test_shop_email_stays_on_the_wizard(monkeypatch):
     assert blocked.headers["location"] == "/"
 
 
+def test_developer_username_opens_the_ten_pages(monkeypatch):
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
+    gate._EMAIL_CACHE.clear()
+    response = login_submit(username="developer", email="", password="SE123")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/dev"
+    home = developer_home(_request(gate.developer_token()))
+    assert home.status_code == 200
+    assert "Krish" in home.body.decode()
+
+
 def test_course_login_does_not_open_the_developer_pages(monkeypatch):
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)

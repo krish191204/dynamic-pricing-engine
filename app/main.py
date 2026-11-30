@@ -110,7 +110,7 @@ def _login_html(error: str = "", mode: str = "signin") -> HTMLResponse:
             else '<p class="ask"><a href="/login?mode=signup">Create an account</a></p>'
         )
     else:
-        ask = "Sign in with the course username and password."
+        ask = "Shop: SE123 / SE123. Developer: developer / SE123."
         form = """<form method="post" action="/login">
         <label>Username<input name="username" autocomplete="username" required /></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
