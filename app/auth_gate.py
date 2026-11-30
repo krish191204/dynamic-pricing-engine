@@ -30,6 +30,7 @@ DEVELOPER_USER = "developer"
 DEVELOPER_PASS = "SE123"
 COOKIE = "session"
 COURSE_MAX_AGE = 14 * 24 * 3600
+ACCOUNTS_FILE = Path(__file__).resolve().parents[1] / "data" / "shop_accounts.json"
 _USER_CACHE: dict[str, float] = {}
 _EMAIL_CACHE: dict[str, str] = {}
 
@@ -79,6 +80,8 @@ def sign_in(account: str, password: str) -> tuple[str | None, int, str]:
             return course_token(), COURSE_MAX_AGE, ""
         if developer:
             return developer_token(), COURSE_MAX_AGE, ""
+        if _registered_password_matches(name, password):
+            return course_token(), COURSE_MAX_AGE, ""
         return None, 0, "Username or password is wrong."
 
     status, payload = exchange(
@@ -93,6 +96,61 @@ def sign_in(account: str, password: str) -> tuple[str | None, int, str]:
     if status == 0:
         return None, 0, "The account service did not answer. Try again."
     return None, 0, _plain(payload, "Email or password is wrong.")
+
+
+def register(username: str, password: str, confirm: str) -> str:
+    """Save a shop username. Empty string means it worked. Never the developer."""
+    name = username.strip().lower()
+    if not name:
+        return "Choose a username."
+    if name in {LOGIN_USER.lower(), DEVELOPER_USER.lower()}:
+        return "That username is taken."
+    if len(password) < 4:
+        return "Use at least 4 characters."
+    if not secrets.compare_digest(password, confirm):
+        return "Those passwords do not match."
+    accounts = _read_accounts()
+    if name in accounts:
+        return "That username is taken."
+    accounts[name] = _hash_password(password)
+    _write_accounts(accounts)
+    return ""
+
+
+def _registered_password_matches(username: str, password: str) -> bool:
+    stored = _read_accounts().get(username.strip().lower())
+    if not stored or "$" not in stored:
+        return False
+    salt, _digest = stored.split("$", 1)
+    try:
+        candidate = _hash_password(password, salt)
+    except ValueError:
+        return False
+    return secrets.compare_digest(stored, candidate)
+
+
+def _hash_password(password: str, salt: str | None = None) -> str:
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 120_000).hex()
+    return f"{salt}${digest}"
+
+
+def _read_accounts() -> dict[str, str]:
+    if not ACCOUNTS_FILE.is_file():
+        return {}
+    try:
+        payload = json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    users = payload.get("users") if isinstance(payload, dict) else None
+    if not isinstance(users, dict):
+        return {}
+    return {str(name): str(hashed) for name, hashed in users.items()}
+
+
+def _write_accounts(accounts: dict[str, str]) -> None:
+    ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ACCOUNTS_FILE.write_text(json.dumps({"users": accounts}, indent=2) + "\n", encoding="utf-8")
 
 
 def sign_up(email: str, password: str) -> tuple[str | None, int, str]:

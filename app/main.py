@@ -11,6 +11,7 @@ Then open http://127.0.0.1:8000
 
 from __future__ import annotations
 
+import secrets
 from html import escape
 from pathlib import Path
 
@@ -100,36 +101,51 @@ def _home_for(token: str) -> str:
 def _login_html(error: str = "", mode: str = "signin") -> HTMLResponse:
     html = LOGIN_PAGE.read_text(encoding="utf-8")
     block = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
+    signup = mode == "signup"
     if auth_gate.configured():
-        signup = mode == "signup"
         ask = "Create an account with your email." if signup else "Sign in with your email."
-        form = _account_form("/signup" if signup else "/login", "Create account" if signup else "Sign in")
+        form = _account_form("/signup" if signup else "/login", "Register" if signup else "Sign in", confirm=signup)
         link = (
             '<p class="ask"><a href="/login">Already have an account? Sign in</a></p>'
             if signup
-            else '<p class="ask"><a href="/login?mode=signup">Create an account</a></p>'
+            else '<a class="register" href="/login?mode=signup">Register</a>'
         )
     else:
-        ask = "Shop: SE123 / SE123. Developer: developer / SE123."
-        form = """<form method="post" action="/login">
+        if signup:
+            ask = "Pick a username and password. You land on the shop wizard."
+            form = """<form method="post" action="/signup">
+        <label>Username<input name="username" autocomplete="username" required /></label>
+        <label>Password<input name="password" type="password" autocomplete="new-password" required /></label>
+        <label>Confirm password<input name="confirm" type="password" autocomplete="new-password" required /></label>
+        <button type="submit">Register</button>
+      </form>"""
+            link = '<p class="ask"><a href="/login">Already have an account? Sign in</a></p>'
+        else:
+            ask = "Shop: SE123 / SE123. Developer: developer / SE123."
+            form = """<form method="post" action="/login">
         <label>Username<input name="username" autocomplete="username" required /></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
         <button type="submit">Sign in</button>
       </form>"""
-        link = ""
+            link = '<a class="register" href="/login?mode=signup">Register</a>'
     html = (
-        html.replace("<!--ASK-->", ask)
+        html.replace("<!--TITLE-->", "Register" if signup else "Sign in")
+        .replace("<!--ASK-->", ask)
         .replace("<!--ERROR-->", block)
         .replace("<!--FORM-->", form + link)
     )
     return HTMLResponse(html)
 
 
-def _account_form(action: str, button: str) -> str:
+def _account_form(action: str, button: str, confirm: bool = False) -> str:
+    again = ""
+    if confirm:
+        again = """<label>Confirm password<input name="confirm" type="password" autocomplete="new-password" required /></label>
+        """
     return f"""<form method="post" action="{action}">
         <label>Email<input name="email" type="email" autocomplete="username" required /></label>
-        <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
-        <button type="submit">{button}</button>
+        <label>Password<input name="password" type="password" autocomplete="{'new-password' if confirm else 'current-password'}" required /></label>
+        {again}<button type="submit">{button}</button>
       </form>"""
 
 
@@ -171,11 +187,26 @@ def login_submit(username: str = Form(""), email: str = Form(""), password: str 
 
 
 @app.post("/signup")
-def signup_submit(email: str = Form(""), password: str = Form("")):
+def signup_submit(
+    username: str = Form(""),
+    email: str = Form(""),
+    password: str = Form(""),
+    confirm: str = Form(""),
+):
+    if not auth_gate.configured():
+        error = auth_gate.register(username, password, confirm)
+        if error:
+            return _login_html(error, mode="signup")
+        token, max_age, error = auth_gate.sign_in(username.strip(), password)
+        if error or not token:
+            return _login_html(error or "That username could not be registered.", mode="signup")
+        return _session_cookie(RedirectResponse(_home_for(token), status_code=303), token, max_age)
+    if confirm and not secrets.compare_digest(password, confirm):
+        return _login_html("Those passwords do not match.", mode="signup")
     token, max_age, error = auth_gate.sign_up(email.strip(), password)
     if error:
-        confirm = error.startswith("Check your email")
-        return _login_html(error, mode="signin" if confirm else "signup")
+        emailed = error.startswith("Check your email")
+        return _login_html(error, mode="signin" if emailed else "signup")
     if not token:
         return _login_html("That email could not be registered.", mode="signup")
     return _session_cookie(RedirectResponse(_home_for(token), status_code=303), token, max_age)

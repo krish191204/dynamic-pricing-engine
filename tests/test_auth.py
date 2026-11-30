@@ -1,7 +1,7 @@
 """Sign-in gate. No network: Supabase calls are replaced."""
 
 import app.auth_gate as gate
-from app.main import login_submit, signup_submit
+from app.main import _login_html, login_submit, signup_submit
 
 
 def test_course_sign_in_accepts_the_demo_account(monkeypatch):
@@ -95,9 +95,22 @@ def test_login_route_sets_the_course_cookie(monkeypatch):
     assert "HttpOnly" in cookie
 
 
-def test_signup_route_without_supabase_stays_on_the_course_gate(monkeypatch):
+def test_register_creates_a_shop_login(monkeypatch, tmp_path):
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
-    response = signup_submit(email="shop@example.com", password="secret-pass")
-    assert response.status_code == 200
-    assert "Accounts are not turned on" in response.body.decode()
+    monkeypatch.setattr(gate, "ACCOUNTS_FILE", tmp_path / "shop_accounts.json")
+    page = _login_html().body.decode()
+    assert "Register" in page
+    assert 'action="/signup"' not in page
+    response = signup_submit(username="maheen", email="", password="shop-pass", confirm="shop-pass")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    token, _max_age, error = gate.sign_in("Maheen", "shop-pass")
+    assert error == ""
+    assert token == gate.course_token()
+    taken = signup_submit(username="developer", email="", password="shop-pass", confirm="shop-pass")
+    assert taken.status_code == 200
+    assert "taken" in taken.body.decode()
+    mismatch = signup_submit(username="alvin", email="", password="shop-pass", confirm="other-pass")
+    assert mismatch.status_code == 200
+    assert "do not match" in mismatch.body.decode()
